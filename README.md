@@ -1,15 +1,27 @@
-# PromenADE
+<p align="center">
+  <img src="src-tauri/icons/source/promenade.png" alt="PromenADE logo" width="128">
+</p>
 
-A calm Agent Development Environment: write code, run your Claude Code sessions and review
-their work in one place, one thing at a time.
+<h1 align="center">PromenADE</h1>
+
+<p align="center">
+  <b>A calm Agent Development Environment.</b><br>
+  Write code, run your Claude Code sessions and review their work in one place, one thing at a time.
+</p>
+
+<p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-1e2a44" alt="License: Apache 2.0"></a>
+  <img src="https://img.shields.io/badge/status-early%20development-8fd3b0" alt="Status: early development">
+  <img src="https://img.shields.io/badge/built%20with-Rust%20%2B%20Tauri-e88f89" alt="Built with Rust and Tauri">
+</p>
 
 PromenADE is a fork of [OpenIDEA](https://github.com/l0ng-ai/openidea), a native IDE with a
 Rust core. It keeps OpenIDEA's engine (editor, code insight, Git, search, run and debug,
 JetBrains keymaps and settings import) and changes the front: a lighter interface with only
 the features an agent-driven workflow needs, and review tools built around coding agents.
 
-> **Status: early development.** The shell (lighter workbench, dock, name) is in place; the
-> review features below are being built.
+> **Status: early development.** The shell (lighter workbench, dock, name, logo) is in place;
+> the review features below are being built. Screenshots and demo videos will come with them.
 
 ## Why
 
