@@ -75,6 +75,13 @@ pub enum McpUiRequest {
     },
     /// Flushes the editor's pending breakpoint syncs before an agent reads the backend list.
     FlushBreakpoints,
+    /// PromenADE: a tool of `ide-host/src/mcp/promenade.rs`, which the window runs as its action
+    /// `promenade.mcp.<tool>` with `args`, answering with the action's result.
+    Promenade {
+        tool: String,
+        #[specta(type = specta_typescript::Unknown)]
+        args: serde_json::Value,
+    },
 }
 
 /// A line breakpoint in an MCP request, with a 1-based line like every other MCP tool.

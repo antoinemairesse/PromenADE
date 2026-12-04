@@ -13470,7 +13470,12 @@ background?: boolean } | { type: "openFile"; path: IpcPath; line: number | null;
  */
 { type: "removeBreakpoints"; path: string | null; line: number | null } | 
 /**  Flushes the editor's pending breakpoint syncs before an agent reads the backend list. */
-{ type: "flushBreakpoints" };
+{ type: "flushBreakpoints" } | 
+/**
+ *  PromenADE: a tool of `ide-host/src/mcp/promenade.rs`, which the window runs as its action
+ *  `promenade.mcp.<tool>` with `args`, answering with the action's result.
+ */
+{ type: "promenade"; tool: string; args: unknown };
 
 export type MdxExecutionPolicy = "ask" | "trusted" | "off";
 

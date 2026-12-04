@@ -102,6 +102,20 @@ export async function handleMcpRequest(
     }
     return;
   }
+  if (request.type === "promenade") {
+    // PromenADE (src/features/ade-mcp): the tool runs as an action, which answers with its result.
+    try {
+      let result: string | null = null;
+      await executeActionOrThrow(`promenade.mcp.${request.tool}`, {
+        args: request.args,
+        answer: (value: string) => (result = value),
+      });
+      await respondValue(id, true, null, result);
+    } catch (error) {
+      await respondValue(id, false, error instanceof Error ? error.message : String(error), null).catch(() => {});
+    }
+    return;
+  }
   if (request.type === "agentRun") {
     // The Run tool window starts it in the agent tab; the answer says whether it started.
     try {

@@ -21,13 +21,100 @@
   color: var(--fg-secondary);
   font-size: var(--fs-small);
 }
-.list {
+.body {
   flex: 1;
   min-height: 0;
+  overflow-y: auto;
+}
+.list {
   margin: 0;
   padding: var(--space-1) 6px;
   list-style: none;
-  overflow-y: auto;
+}
+.plan {
+  margin: var(--space-2) var(--space-2) 0;
+  padding: var(--space-1-5) var(--space-2);
+  border-left: 3px solid var(--accent);
+  border-radius: 0 var(--radius-control) var(--radius-control) 0;
+  background: color-mix(in srgb, var(--accent) 9%, transparent);
+}
+.planHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.planTitle {
+  color: var(--accent);
+  font-weight: 600;
+}
+.planSummary {
+  margin: var(--space-1) 0 0;
+  color: var(--fg);
+  white-space: pre-wrap;
+}
+.fold {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  width: 100%;
+  height: var(--h-row);
+  padding: 0 var(--space-3);
+  border: 0;
+  background: none;
+  color: var(--fg-secondary);
+  font: inherit;
+  cursor: pointer;
+}
+.fold:hover {
+  color: var(--fg);
+}
+.line {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  min-width: 0;
+  width: 100%;
+}
+.fileSummary,
+.focus {
+  display: block;
+  width: 100%;
+  padding-inline-start: 22px;
+  color: var(--fg-secondary);
+  font-size: var(--fs-small);
+  white-space: normal;
+}
+.focus {
+  color: var(--fg-muted);
+}
+.notes {
+  flex: none;
+  min-width: 16px;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--accent) 20%, transparent);
+  color: var(--accent);
+  font-size: var(--fs-small);
+  text-align: center;
+}
+.risk {
+  flex: none;
+  margin-inline-start: auto;
+  padding: 0 6px;
+  border-radius: 8px;
+  font-size: var(--fs-small);
+}
+.risk[data-risk="high"] {
+  background: color-mix(in srgb, var(--danger) 18%, transparent);
+  color: var(--danger);
+}
+.risk[data-risk="medium"] {
+  background: color-mix(in srgb, var(--warning) 18%, transparent);
+  color: var(--warning);
+}
+.risk[data-risk="low"] {
+  background: color-mix(in srgb, var(--vcs-added) 15%, transparent);
+  color: var(--vcs-added);
 }
 .item {
   display: flex;
@@ -54,11 +141,13 @@
 .row {
   flex: 1;
   min-width: 0;
-  height: var(--h-row);
+  min-height: var(--h-row);
   display: flex;
-  align-items: center;
-  gap: var(--space-1-5);
-  padding: 0 var(--space-2);
+  flex-direction: column;
+  justify-content: center;
+  align-items: flex-start;
+  gap: 1px;
+  padding: 3px var(--space-2);
   border: 0;
   border-radius: var(--radius-row);
   background: none;

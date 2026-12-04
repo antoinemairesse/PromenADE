@@ -6,6 +6,7 @@
  */
 import "./dock.css";
 import { activate as comment } from "@/features/ade-comment";
+import { activate as mcp } from "@/features/ade-mcp";
 import { activate as review } from "@/features/ade-review";
 import { installDockIcons } from "./dockIcons";
 
@@ -15,6 +16,7 @@ export { keepFeature } from "./profile";
 const FEATURES: Array<[string, () => void | (() => void)]> = [
   ["ade-review", review],
   ["ade-comment", comment],
+  ["ade-mcp", mcp],
 ];
 
 export function activate(): () => void {

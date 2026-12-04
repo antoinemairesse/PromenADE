@@ -9,6 +9,7 @@ import { registerActions } from "@/platform/actions";
 import { onIdeEvent } from "@/platform/ipc";
 import { useProject } from "@/platform/project";
 import { registerToolWindow, toolWindowService } from "@/workbench/contributions";
+import { annotationEditorExtension } from "./annotations";
 import { reviewEditorExtension } from "./editor";
 import { adjacentFile } from "./model";
 import { openReviewFile, ReviewView } from "./ReviewView";
@@ -65,6 +66,7 @@ export function activate(): () => void {
       component: ReviewView,
     }),
     registerEditorContribution({ id: "promenade.review", order: 130, extensions: reviewEditorExtension }),
+    registerEditorContribution({ id: "promenade.annotations", order: 132, extensions: annotationEditorExtension }),
     followRepository(),
     registerActions([
       {

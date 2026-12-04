@@ -1,9 +1,11 @@
 /**
  * The Review tool window: the files that changed against the target branch, as the Changes
  * tab of a GitLab merge request lists them. Choosing one opens it in the editor, where its
- * changes are marked. Each file can be marked viewed, as in GitLab.
+ * changes are marked. Each file can be marked viewed, as in GitLab. Once an agent has sent its
+ * review plan, the files come riskiest first with its summary, the trivial ones folded away.
  */
 import type { ChangeKind } from "@/bindings";
+import { useState } from "react";
 import { useEditorRegistry } from "@/editor/api";
 import { tx } from "@/platform/i18n";
 import { useProject } from "@/platform/project";
@@ -13,6 +15,8 @@ import { samePath, type ReviewFile } from "./model";
 import { chooseTarget } from "./target";
 import { startReview, useReview } from "./store";
 import { setViewed, useViewed } from "./viewed";
+import { annotationsOf, useAnnotations } from "./annotations";
+import { clearPlan, plannedFiles, usePlan, type PlanFile, type PlannedFile, type Risk } from "./plan";
 import styles from "./ReviewView.module.css";
 
 const KIND_COLOR: Record<ChangeKind, string> = {
@@ -30,13 +34,24 @@ export function openReviewFile(file: ReviewFile): void {
   void editorService().openFile(file.path);
 }
 
+const RISK_LABEL: Record<Risk, () => string> = {
+  high: () => tx("High risk"),
+  medium: () => tx("Medium risk"),
+  low: () => tx("Low risk"),
+  trivial: () => tx("Trivial"),
+};
+
 function FileRow({
   file,
+  entry,
+  notes,
   current,
   viewed,
   root,
 }: {
   file: ReviewFile;
+  entry: PlanFile | null;
+  notes: number;
   current: boolean;
   viewed: boolean;
   root: string;
@@ -54,11 +69,25 @@ function FileRow({
         onClick={() => openReviewFile(file)}
         data-tooltip={file.rel}
       >
-        <Icon name={fileIconName(name, file.path)} size={16} />
-        <span className={styles.name} style={{ color: KIND_COLOR[file.kind] }}>
-          {name}
+        <span className={styles.line}>
+          <Icon name={fileIconName(name, file.path)} size={16} />
+          <span className={styles.name} style={{ color: KIND_COLOR[file.kind] }}>
+            {name}
+          </span>
+          {dir && <span className={styles.dir}>{dir}</span>}
+          {notes > 0 && (
+            <span className={styles.notes} aria-label={tx`${notes} notes`}>
+              {notes}
+            </span>
+          )}
+          {entry && entry.risk !== "trivial" && (
+            <span className={styles.risk} data-risk={entry.risk}>
+              {RISK_LABEL[entry.risk]()}
+            </span>
+          )}
         </span>
-        {dir && <span className={styles.dir}>{dir}</span>}
+        {entry && <span className={styles.fileSummary}>{entry.summary}</span>}
+        {entry?.focus && <span className={styles.focus}>{tx`Check: ${entry.focus}`}</span>}
       </button>
       <Checkbox
         className={styles.viewed}
@@ -76,6 +105,22 @@ export function ReviewView() {
   const marks = useViewed((s) => (s.root === root ? s.marks : null));
   const viewedCount = marks ? files.filter((f) => f.rel in marks).length : 0;
   const current = useEditorRegistry((s) => s.active?.ctx.path ?? null);
+  const plan = usePlan((s) => s.plan);
+  const notes = useAnnotations((s) => s.items);
+  const [showTrivial, setShowTrivial] = useState(false);
+  const planned = plannedFiles(files, plan);
+  const trivial = planned.filter((p) => p.entry?.risk === "trivial");
+  const row = (p: PlannedFile) => (
+    <FileRow
+      key={p.file.rel}
+      file={p.file}
+      entry={p.entry}
+      notes={annotationsOf(p.file.path, notes).length}
+      root={root!}
+      viewed={!!marks && p.file.rel in marks}
+      current={current !== null && samePath(p.file.path, current)}
+    />
+  );
 
   if (!project?.isGit) return <EmptyState title={tx("No Git repository in this project")} />;
   if (!active)
@@ -114,17 +159,38 @@ export function ReviewView() {
       ) : status === "ready" && !files.length ? (
         <EmptyState title={tx("No changes against the target branch")} />
       ) : (
-        <ul className={styles.list} aria-label={tx("Changed files")}>
-          {files.map((f) => (
-            <FileRow
-              key={f.rel}
-              file={f}
-              root={root!}
-              viewed={!!marks && f.rel in marks}
-              current={current !== null && samePath(f.path, current)}
-            />
-          ))}
-        </ul>
+        <div className={styles.body}>
+          {plan && (
+            <section className={styles.plan} aria-label={tx("AI review")}>
+              <div className={styles.planHead}>
+                <span className={styles.planTitle}>{tx("AI review")}</span>
+                <IconButton icon="close" title="Clear AI Review" onClick={clearPlan} />
+              </div>
+              {plan.summary && <p className={styles.planSummary}>{plan.summary}</p>}
+            </section>
+          )}
+          <ul className={styles.list} aria-label={tx("Changed files")}>
+            {planned.filter((p) => p.entry?.risk !== "trivial").map(row)}
+          </ul>
+          {trivial.length > 0 && (
+            <>
+              <button
+                type="button"
+                className={styles.fold}
+                aria-expanded={showTrivial}
+                onClick={() => setShowTrivial((v) => !v)}
+              >
+                <Icon name={showTrivial ? "chevron-down" : "chevron-right"} size={14} />
+                {tx`Trivial changes (${trivial.length})`}
+              </button>
+              {showTrivial && (
+                <ul className={styles.list} aria-label={tx("Trivial changes")}>
+                  {trivial.map(row)}
+                </ul>
+              )}
+            </>
+          )}
+        </div>
       )}
     </div>
   );

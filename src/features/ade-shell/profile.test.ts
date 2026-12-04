@@ -43,7 +43,8 @@ describe("feature profile", () => {
       }
     }
     expect(offenders).toEqual([]);
-  });
+    // Reads every source file: slow when the whole suite runs in parallel.
+  }, 30_000);
 
   it("keeps the features PromenADE is built on", () => {
     for (const name of ["editor", "editor-lsp", "mcp", "app", "settings", "vcs", "run", "agents", "ade-shell"]) {

@@ -34,3 +34,65 @@
   color: var(--danger);
   text-decoration: line-through;
 }
+
+/* Notes an agent shows between the lines (annotations.ts). */
+.ade-annotation {
+  --ade-annotation: var(--accent);
+  max-width: 760px;
+  margin: 4px 0;
+  padding: 4px 8px 6px;
+  border-left: 3px solid var(--ade-annotation);
+  border-radius: 0 var(--radius-control) var(--radius-control) 0;
+  background: color-mix(in srgb, var(--ade-annotation) 9%, transparent);
+  font-family: var(--font-ui);
+  font-size: var(--fs-ui);
+  white-space: normal;
+}
+
+.ade-annotation[data-kind="risk"] {
+  --ade-annotation: var(--warning, var(--danger));
+}
+
+.ade-annotation[data-kind="question"] {
+  --ade-annotation: var(--vcs-modified);
+}
+
+.ade-annotation-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ade-annotation-kind {
+  color: var(--ade-annotation);
+  font-weight: 600;
+}
+
+.ade-annotation-lines {
+  flex: 1;
+  color: var(--fg-secondary);
+  font-size: 0.92em;
+}
+
+.ade-annotation-dismiss {
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: none;
+  color: var(--fg-secondary);
+  font: inherit;
+  cursor: pointer;
+}
+
+.ade-annotation-dismiss:hover {
+  background: var(--bg-toolbar-hover);
+  color: var(--fg);
+}
+
+.ade-annotation-text {
+  color: var(--fg);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

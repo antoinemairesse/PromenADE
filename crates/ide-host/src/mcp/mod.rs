@@ -14,6 +14,7 @@ pub use requests::Requests;
 mod files;
 mod http;
 mod page;
+mod promenade; // PromenADE
 pub mod reports;
 mod search;
 pub mod service;
@@ -59,6 +60,7 @@ fn tools(local_desktop: bool) -> Vec<tool::Tool> {
         tools.extend(devcontainer::tools());
     }
     tools.extend(automations::tools());
+    tools.extend(promenade::tools()); // PromenADE
     tools
 }
 
