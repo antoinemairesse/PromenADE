@@ -21,3 +21,16 @@
 .ade-review-removed-line {
   white-space: pre;
 }
+
+.ade-review-inserted-text {
+  background: color-mix(in srgb, var(--vcs-added) 30%, transparent);
+  border-radius: 2px;
+}
+
+.ade-review-removed-text {
+  padding: 0 1px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--danger) 16%, transparent);
+  color: var(--danger);
+  text-decoration: line-through;
+}

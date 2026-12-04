@@ -1,10 +1,12 @@
 /**
  * Simple review in the real editor: while a review runs, the lines of a reviewed file that
- * changed since the review base are highlighted (added, modified), and the text removed
- * there shows above them in a read-only block, as in a GitLab merge request. The editor stays
- * the normal one: editing, Ctrl+click and every other feature keep working.
+ * changed since the review base are highlighted (added, modified). A modified line shows its
+ * change within it: the new text highlighted, the removed text struck through where it was
+ * (a widget, not text of the document). Lines removed outright, or changed too much to read
+ * inline, show above in a read-only block. The editor stays the normal one: editing,
+ * Ctrl+click and every other feature keep working.
  */
-import { RangeSetBuilder, StateEffect, StateField, type EditorState, type Extension } from "@codemirror/state";
+import { StateEffect, StateField, type EditorState, type Extension } from "@codemirror/state";
 import { Decoration, EditorView, ViewPlugin, WidgetType, type DecorationSet } from "@codemirror/view";
 import type { EditorDocContext } from "@/editor/api";
 import { tx } from "@/platform/i18n";
@@ -38,31 +40,50 @@ class RemovedText extends WidgetType {
   }
 }
 
+class RemovedInline extends WidgetType {
+  constructor(readonly text: string) {
+    super();
+  }
+  override eq(other: WidgetType): boolean {
+    return other instanceof RemovedInline && other.text === this.text;
+  }
+  override toDOM(): HTMLElement {
+    const span = document.createElement("del");
+    span.className = "ade-review-removed-text";
+    span.textContent = this.text;
+    return span;
+  }
+}
+
 const addedLine = Decoration.line({ class: "ade-review-added" });
+const insertedText = Decoration.mark({ class: "ade-review-inserted-text" });
 const modifiedLine = Decoration.line({ class: "ade-review-modified" });
 
 /** The decorations of `marks` in `state`'s document; lines past its end are ignored. */
 export function reviewDecorations(state: EditorState, marks: LineMarks): DecorationSet {
   const count = state.doc.lines;
-  const items: Array<{ from: number; deco: Decoration; order: number }> = [];
+  const ranges = [];
   for (const removal of marks.removals) {
     const atEnd = removal.line >= count;
     const line = state.doc.line(Math.min(removal.line, count - 1) + 1);
-    items.push({
-      from: atEnd ? line.to : line.from,
-      deco: Decoration.widget({ widget: new RemovedText(removal.lines), block: true, side: atEnd ? 1 : -1 }),
-      order: 0,
-    });
+    const widget = new RemovedText(removal.lines);
+    ranges.push(Decoration.widget({ widget, block: true, side: atEnd ? 1 : -1 }).range(atEnd ? line.to : line.from));
   }
   const lineDeco = (lines: readonly number[], deco: Decoration) => {
-    for (const n of lines) if (n < count) items.push({ from: state.doc.line(n + 1).from, deco, order: 1 });
+    for (const n of lines) if (n < count) ranges.push(deco.range(state.doc.line(n + 1).from));
   };
   lineDeco(marks.added, addedLine);
   lineDeco(marks.modified, modifiedLine);
-  items.sort((a, b) => a.from - b.from || a.order - b.order);
-  const builder = new RangeSetBuilder<Decoration>();
-  for (const { from, deco } of items) builder.add(from, from, deco);
-  return builder.finish();
+  for (const change of marks.inline) {
+    if (change.line >= count) continue;
+    const line = state.doc.line(change.line + 1);
+    for (const [from, to] of change.inserted)
+      if (to <= line.length && from < to) ranges.push(insertedText.range(line.from + from, line.from + to));
+    for (const { at, text } of change.removed)
+      if (at <= line.length)
+        ranges.push(Decoration.widget({ widget: new RemovedInline(text), side: -1 }).range(line.from + at));
+  }
+  return Decoration.set(ranges, true);
 }
 
 const marksField = StateField.define<DecorationSet>({
@@ -95,7 +116,9 @@ function tracker(path: string) {
       const hunks = await commands.vcsDiffHunks(await baseText(file), text);
       // A newer refresh or an edit since: that one's result counts.
       if (run !== generation || view.state.doc.toString() !== text) return;
-      view.dispatch({ effects: setMarks.of(lineMarks(hunks)) });
+      const { doc } = view.state;
+      const lineText = (n: number) => (n < doc.lines ? doc.line(n + 1).text : "");
+      view.dispatch({ effects: setMarks.of(lineMarks(hunks, lineText)) });
       shown = true;
     };
     const schedule = () => {

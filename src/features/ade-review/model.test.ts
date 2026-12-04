@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ChangedFile, FileStatus, LineHunk } from "@/bindings";
-import { adjacentFile, joinPath, lineMarks, reviewFiles, samePath, type ReviewFile } from "./model";
+import { adjacentFile, inlineDiff, joinPath, lineMarks, reviewFiles, samePath, type ReviewFile } from "./model";
 
 const changed = (path: string, kind: ChangedFile["kind"], oldPath: string | null = null): ChangedFile => ({
   path,
@@ -76,26 +76,73 @@ describe("samePath", () => {
   });
 });
 
-describe("lineMarks", () => {
-  it("marks added and modified lines and keeps the removed text where it was", () => {
-    const marks = lineMarks([
-      hunk({ kind: "added", start: 0, lines: 2 }),
-      hunk({ kind: "modified", start: 5, lines: 1, oldLines: 2, oldText: "old one\nold two\n" }),
-      hunk({ kind: "deleted", start: 9, lines: 0, oldLines: 1, oldText: "gone\r\n" }),
-    ]);
-    expect(marks).toEqual({
-      added: [0, 1],
-      modified: [5],
-      removals: [
-        { line: 5, lines: ["old one", "old two"] },
-        { line: 9, lines: ["gone"] },
-      ],
+describe("inlineDiff", () => {
+  it("shows a small change within the line: removed text first, then what replaced it", () => {
+    expect(inlineDiff("return total;", "return sum;", 4)).toEqual({
+      line: 4,
+      inserted: [[7, 10]],
+      removed: [{ at: 7, text: "total" }],
     });
   });
 
-  it("keeps an empty removed line", () => {
-    expect(lineMarks([hunk({ kind: "deleted", start: 3, lines: 0, oldLines: 1, oldText: "\n" })]).removals).toEqual([
-      { line: 3, lines: [""] },
-    ]);
+  it("handles pure insertions and pure removals", () => {
+    expect(inlineDiff("foo(a)", "foo(a, b)")).toEqual({ line: 0, inserted: [[5, 8]], removed: [] });
+    expect(inlineDiff("foo(a, b)", "foo(a)")).toEqual({ line: 0, inserted: [], removed: [{ at: 5, text: ", b" }] });
+  });
+
+  it("gives up on lines with too little in common", () => {
+    expect(inlineDiff("const total = items.length;", "throw new Error(message);")).toBeNull();
+  });
+});
+
+describe("lineMarks", () => {
+  const text = (lines: Record<number, string>) => (n: number) => lines[n] ?? "";
+
+  it("marks added lines and keeps text removed outright above the line it preceded", () => {
+    const marks = lineMarks(
+      [
+        hunk({ kind: "added", start: 0, lines: 2 }),
+        hunk({ kind: "deleted", start: 9, lines: 0, oldLines: 1, oldText: "gone\r\n" }),
+      ],
+      text({}),
+    );
+    expect(marks).toEqual({ added: [0, 1], modified: [], inline: [], removals: [{ line: 9, lines: ["gone"] }] });
+  });
+
+  it("shows a modified line's change inline, without repeating the line", () => {
+    const marks = lineMarks(
+      [hunk({ kind: "modified", start: 5, lines: 1, oldLines: 1, oldText: "return total;\n" })],
+      text({ 5: "return sum;" }),
+    );
+    expect(marks.modified).toEqual([5]);
+    expect(marks.removals).toEqual([]);
+    expect(marks.inline).toEqual([{ line: 5, inserted: [[7, 10]], removed: [{ at: 7, text: "total" }] }]);
+  });
+
+  it("shows above the lines too different to read inline, and the extra old lines", () => {
+    const marks = lineMarks(
+      [
+        hunk({
+          kind: "modified",
+          start: 2,
+          lines: 2,
+          oldLines: 3,
+          oldText: "let a = 1;\nconst total = items.length;\nextra();\n",
+        }),
+      ],
+      text({ 2: "let a = 2;", 3: "throw new Error(message);" }),
+    );
+    expect(marks.modified).toEqual([2, 3]);
+    expect(marks.inline.map((c) => c.line)).toEqual([2]);
+    expect(marks.removals).toEqual([{ line: 2, lines: ["const total = items.length;", "extra();"] }]);
+  });
+
+  it("marks the new lines a modification added past the old ones", () => {
+    const marks = lineMarks(
+      [hunk({ kind: "modified", start: 0, lines: 2, oldLines: 1, oldText: "a();\n" })],
+      text({ 0: "a(1);", 1: "b();" }),
+    );
+    expect(marks.modified).toEqual([0]);
+    expect(marks.added).toEqual([1]);
   });
 });

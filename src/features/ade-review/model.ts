@@ -70,24 +70,112 @@ export interface Removal {
   lines: string[];
 }
 
+/** A changed line shown inline: what it gained highlighted, what it lost struck through. */
+export interface InlineChange {
+  /** 0-based line. */
+  line: number;
+  /** Ranges of new text, as UTF-16 offsets in the line. */
+  inserted: Array<[number, number]>;
+  /** Removed text, shown at offset `at` of the line. */
+  removed: Array<{ at: number; text: string }>;
+}
+
 export interface LineMarks {
   /** 0-based lines that are new. */
   added: number[];
   /** 0-based lines that replace other text. */
   modified: number[];
+  /** Modified lines whose change shows within the line. */
+  inline: InlineChange[];
+  /** Removed text shown in a block above a line: pure deletions, and lines changed too much to show inline. */
   removals: Removal[];
 }
 
 const splitLines = (text: string) => text.replace(/\r?\n$/, "").split(/\r?\n/);
 
-/** How the hunks of a file against the review base mark its lines. */
-export function lineMarks(hunks: readonly LineHunk[]): LineMarks {
-  const marks: LineMarks = { added: [], modified: [], removals: [] };
+/** Below this share of unchanged text, a line is shown as removed and added rather than inline. */
+export const INLINE_SIMILARITY = 0.4;
+/** Lines with more tokens than this are compared as a whole. */
+const MAX_TOKENS = 400;
+
+const tokens = (line: string) => line.match(/\w+|\s+|[^\w\s]/g) ?? [];
+
+/**
+ * The change from `before` to `after` within one line, by words, spaces and punctuation; null
+ * when they have too little in common to read inline.
+ */
+export function inlineDiff(before: string, after: string, line = 0): InlineChange | null {
+  const a = tokens(before);
+  const b = tokens(after);
+  if (a.length > MAX_TOKENS || b.length > MAX_TOKENS) return null;
+  // Longest common subsequence of tokens, filled from the end.
+  const lcs = Array.from({ length: a.length + 1 }, () => new Uint16Array(b.length + 1));
+  for (let i = a.length - 1; i >= 0; i--)
+    for (let j = b.length - 1; j >= 0; j--)
+      lcs[i]![j] = a[i] === b[j] ? lcs[i + 1]![j + 1]! + 1 : Math.max(lcs[i + 1]![j]!, lcs[i]![j + 1]!);
+  const change: InlineChange = { line, inserted: [], removed: [] };
+  let common = 0;
+  let at = 0;
+  let i = 0;
+  let j = 0;
+  const remove = (text: string) => {
+    const last = change.removed[change.removed.length - 1];
+    if (last && last.at === at) last.text += text;
+    else change.removed.push({ at, text });
+  };
+  const insert = (text: string) => {
+    const last = change.inserted[change.inserted.length - 1];
+    if (last && last[1] === at) last[1] += text.length;
+    else change.inserted.push([at, at + text.length]);
+    at += text.length;
+  };
+  while (i < a.length || j < b.length) {
+    if (i < a.length && j < b.length && a[i] === b[j]) {
+      common += a[i]!.length;
+      at += a[i]!.length;
+      i++;
+      j++;
+    } else if (i < a.length && (j === b.length || lcs[i + 1]![j]! >= lcs[i]![j + 1]!)) {
+      // Removed text first, so it reads before what replaced it.
+      remove(a[i++]!);
+    } else {
+      insert(b[j++]!);
+    }
+  }
+  const longest = Math.max(before.length, after.length);
+  if (longest > 0 && common / longest < INLINE_SIMILARITY) return null;
+  return change;
+}
+
+/**
+ * How the hunks of a file against the review base mark its lines. `lineText` reads a line of
+ * the current text, to show a modified line's change within it.
+ */
+export function lineMarks(hunks: readonly LineHunk[], lineText: (line: number) => string): LineMarks {
+  const marks: LineMarks = { added: [], modified: [], inline: [], removals: [] };
   for (const h of hunks) {
     const lines = Array.from({ length: h.lines }, (_, i) => h.start + i);
-    if (h.kind === "added") marks.added.push(...lines);
-    else marks.modified.push(...lines);
-    if (h.kind !== "added" && h.oldText) marks.removals.push({ line: h.start, lines: splitLines(h.oldText) });
+    if (h.kind === "added") {
+      marks.added.push(...lines);
+      continue;
+    }
+    const old = h.oldText ? splitLines(h.oldText) : [];
+    if (h.kind === "deleted") {
+      if (old.length) marks.removals.push({ line: h.start, lines: old });
+      continue;
+    }
+    // Modified: pair old and new lines in order; a pair alike enough shows inline.
+    const shownAbove: string[] = [];
+    lines.forEach((line, k) => {
+      const before = old[k];
+      const change = before === undefined ? null : inlineDiff(before, lineText(line), line);
+      if (change) marks.inline.push(change);
+      else if (before !== undefined) shownAbove.push(before);
+      if (before === undefined) marks.added.push(line);
+      else marks.modified.push(line);
+    });
+    shownAbove.push(...old.slice(lines.length));
+    if (shownAbove.length) marks.removals.push({ line: h.start, lines: shownAbove });
   }
   return marks;
 }
