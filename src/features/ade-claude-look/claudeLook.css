@@ -1,0 +1,121 @@
+/*
+ * Claude desktop's look over upstream's session view: no author line, replies as plain larger
+ * text, the user's messages in compact bubbles on the right, tool calls as quiet text with the
+ * chevron after it, a rounded reply box with an orange send button.
+ *
+ * Upstream's CSS module classes keep their local name in dev and build alike
+ * (`_reply_ab12c_474`), hence the `[class*="_name_"]` selectors: no change to upstream's files.
+ * Every rule starts with the session view's root, so nothing else is touched.
+ */
+div[class*="_session_"] {
+  --claude: #d97757;
+  --claude-text: calc(var(--agent-fs-ui, var(--fs-ui)) + 2px);
+  --session-card-width: 75%;
+}
+
+/* ---- Authors: Claude desktop names no one. */
+div[class*="_session_"] [class*="_agentAuthor_"],
+div[class*="_session_"] [class*="_userMessage_"] [class*="_messageHead_"] [class*="_role_"] {
+  display: none;
+}
+div[class*="_session_"] [class*="_conversationRow_"][data-author] > :nth-child(2) {
+  margin-top: 0;
+}
+
+/* ---- The user's messages: compact bubbles on the right; their time and actions on hover. */
+div[class*="_session_"] [class*="_userMessage_"] {
+  margin-block: 14px 6px;
+}
+div[class*="_session_"] [class*="_userMessage_"] > [class*="_user_"] {
+  padding: 9px 15px;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--fg) 9%, transparent);
+  font-size: var(--claude-text);
+  line-height: 1.5;
+}
+div[class*="_session_"] [class*="_userMessage_"] > [class*="_messageHead_"] {
+  opacity: 0;
+  transition: opacity var(--dur-fast, 0.12s) ease;
+}
+div[class*="_session_"] [class*="_userMessage_"]:hover > [class*="_messageHead_"],
+div[class*="_session_"] [class*="_userMessage_"]:focus-within > [class*="_messageHead_"] {
+  opacity: 1;
+}
+
+/* ---- Replies: plain text, larger, with room to breathe. */
+div[class*="_session_"] [class*="_agentMessage_"] [class*="_reply_"] {
+  font-size: var(--claude-text);
+  line-height: 1.6;
+}
+div[class*="_session_"] [class*="_agentMessage_"] [class*="_reply_"] p {
+  margin-block: 0 0.75em;
+}
+div[class*="_session_"] [class*="_agentMessage_"] [class*="_reply_"] code:not([class*="_fileLink_"]) {
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--fg) 8%, transparent);
+  color: var(--fg);
+}
+div[class*="_session_"] [class*="_agentMessage_"] > [class*="_messageFooter_"] {
+  color: var(--fg-muted);
+}
+
+/* More room between the blocks of a turn. */
+div[class*="_session_"] [class*="_conversationRow_"] {
+  padding-block: 3px;
+}
+
+/* ---- Tool calls: quiet text, the chevron after it ("Ran 2 commands, read a file ›"). */
+div[class*="_session_"] [class*="_processSummary_"],
+div[class*="_session_"] summary[class*="_tool_"] {
+  width: fit-content;
+  padding-inline: 0 6px;
+  background: none !important;
+  color: var(--fg-muted);
+  font-size: calc(var(--claude-text) - 1px);
+  cursor: pointer;
+}
+div[class*="_session_"] [class*="_processSummary_"]:hover,
+div[class*="_session_"] summary[class*="_tool_"]:hover {
+  color: var(--fg);
+}
+div[class*="_session_"] [class*="_processChevron_"],
+div[class*="_session_"] [class*="_toolChevron_"] {
+  order: 2;
+}
+div[class*="_session_"] [class*="_toolEnd_"] {
+  order: 3;
+}
+div[class*="_session_"] [class*="_toolTitle_"] {
+  font-size: inherit;
+}
+/* An open group: its calls under it, a faint rule on the left. */
+div[class*="_session_"] [class*="_processBody_"] {
+  margin: 4px 0 8px 3px;
+  padding-left: 14px;
+  border-left-color: color-mix(in srgb, var(--fg) 12%, transparent);
+}
+
+/* ---- The reply box: rounded and soft, an orange send button. */
+div[class*="_session_"] [class*="_composer_"] {
+  border-radius: 18px;
+  background: color-mix(in srgb, var(--fg) 6%, var(--bg-editor, var(--bg-elev)));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--fg) 12%, transparent);
+}
+div[class*="_session_"] [class*="_composer_"]:focus-within {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--fg) 24%, transparent);
+}
+div[class*="_session_"] [class*="_composer_"] [class*="_field_"] {
+  font-size: var(--claude-text);
+}
+div[class*="_session_"] [class*="_composer_"] [class*="_submit_"]:not([class*="_stop_"]) {
+  border-radius: 50%;
+  background: var(--claude);
+  color: #fff;
+}
+div[class*="_session_"] [class*="_composer_"] [class*="_submit_"]:not([class*="_stop_"]):hover {
+  background: color-mix(in srgb, var(--claude) 88%, white);
+}
+div[class*="_session_"] [class*="_composer_"] [class*="_submit_"]:disabled {
+  opacity: 0.4;
+}
