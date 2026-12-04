@@ -24,7 +24,7 @@ vi.mock("@/platform/ipc", async (original) => {
   };
 });
 
-import type { AgentTask } from "@/bindings";
+import type { AgentProvider, AgentTask } from "@/bindings";
 import { useAgents } from "@/features/agents/store";
 import { useJobs } from "@/features/ade-agent/session";
 import { chooseReviewLanguage, reviewPrompt, reviewWithAi, setReviewLanguage, useReviewLanguage } from "./aiReview";
@@ -56,6 +56,7 @@ afterEach(() => {
   vi.clearAllMocks();
   useAgents.setState({ tasks: new Map() });
   useJobs.setState({ jobs: {} });
+  useAgents.setState({ providers: [] });
   setReviewLanguage("English");
 });
 
@@ -120,9 +121,19 @@ describe("reviewWithAi", () => {
   });
 
   it("starts a session when none is open", async () => {
-    mocks.pickAgent.mockReturnValue({ provider: "claude", config: [] });
+    mocks.pickAgent.mockReturnValue({ provider: "claude", config: [{ id: "mode", value: "default" }] });
     mocks.agentCreate.mockResolvedValue({ status: "ok", data: task("new", "/repo") });
+    useAgents.setState({
+      providers: [
+        {
+          id: "claude",
+          config: [{ id: "mode", category: "mode", values: [{ value: "default" }, { value: "auto" }] }],
+        },
+      ] as unknown as AgentProvider[],
+    });
     expect(await reviewWithAi()).toBe(true);
+    // A review only reads: its session runs in auto mode.
+    expect(mocks.agentCreate.mock.calls[0]![0].config).toEqual([{ id: "mode", value: "auto" }]);
     expect(mocks.pick).not.toHaveBeenCalled();
     expect(mocks.agentCreate).toHaveBeenCalledWith(
       expect.objectContaining({

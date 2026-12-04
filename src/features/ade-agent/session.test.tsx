@@ -16,7 +16,7 @@ vi.mock("@/platform/ipc", async (original) => {
 import type { AgentEntry, AgentTask } from "@/bindings";
 import { useAgents } from "@/features/agents/store";
 import { elapsed, JobProgress } from "./JobProgress";
-import { activityOf, ask, nextJob, useJobs, type Job } from "./session";
+import { activityOf, ask, nextJob, useJobs, withMode, type Job } from "./session";
 
 const task = (status: AgentTask["status"]) => ({ id: "t", title: "Fix login", status, cwd: "/r" }) as AgentTask;
 const job: Job = { kind: "review", task: "t", startedMs: 0 };
@@ -80,5 +80,19 @@ describe("jobs", () => {
     act(() => useAgents.setState({ tasks: new Map([["t", task("ready")]]) }));
     expect(progress()).toBeNull();
     expect(useJobs.getState().jobs).toEqual({});
+  });
+
+  it("set the permission mode a new session starts in, when the agent offers it", () => {
+    const options = [{ id: "mode", category: "mode", values: [{ value: "default" }, { value: "auto" }] }] as never;
+    const config = [
+      { id: "model", value: "opus" },
+      { id: "mode", value: "default" },
+    ];
+    expect(withMode(config, options, "auto")).toEqual([
+      { id: "model", value: "opus" },
+      { id: "mode", value: "auto" },
+    ]);
+    expect(withMode(config, options, "yolo")).toEqual(config);
+    expect(withMode(config, options, undefined)).toEqual(config);
   });
 });

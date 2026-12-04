@@ -4,7 +4,7 @@
  * tracked as a job, so the features can show its progress where the user is.
  */
 import { create } from "zustand";
-import type { AgentEntry, AgentTask } from "@/bindings";
+import type { AgentConfigChoice, AgentConfigOption, AgentEntry, AgentTask } from "@/bindings";
 import { pickAgent } from "@/features/agents/commitMessage";
 import { useAgents } from "@/features/agents/store";
 import { tx } from "@/platform/i18n";
@@ -38,8 +38,21 @@ export async function chooseSession(title: string): Promise<AgentTask | typeof N
   return sessions.find((t) => t.id === chosen) ?? null;
 }
 
-/** Starts a session in the project with `text` as its first message; null (and says why) when it can't. */
-async function startSession(text: string): Promise<AgentTask | null> {
+/** `config` with its permission mode set to `mode`, when the agent offers that mode. */
+export function withMode(
+  config: readonly AgentConfigChoice[],
+  options: readonly AgentConfigOption[],
+  mode: string | undefined,
+): AgentConfigChoice[] {
+  const option = mode && options.find((o) => o.category === "mode" && o.values.some((v) => v.value === mode));
+  return option ? [...config.filter((c) => c.id !== option.id), { id: option.id, value: mode }] : [...config];
+}
+
+/**
+ * Starts a session in the project with `text` as its first message, in permission `mode` when
+ * given and offered; null (and says why) when it can't.
+ */
+async function startSession(text: string, mode?: string): Promise<AgentTask | null> {
   const { tasks, providers, draft, modelCatalogs } = useAgents.getState();
   const agent = pickAgent(tasks.values(), providers, draft, undefined, modelCatalogs);
   if (!agent) {
@@ -55,7 +68,11 @@ async function startSession(text: string): Promise<AgentTask | null> {
       projectRoot: null,
       prompt: { text, files: [], images: [] },
       provider: agent.provider,
-      config: agent.config,
+      config: withMode(
+        agent.config,
+        modelCatalogs.get(agent.provider)?.config ?? providers.find((p) => p.id === agent.provider)?.config ?? [],
+        mode,
+      ),
       isolation: "local",
       base: null,
     }),
@@ -118,10 +135,15 @@ function followJobs(): void {
  * Sends `text` to `to` (a new session when NEW_SESSION) and tracks the work as a `kind` job;
  * the session answering, or null (and says why) when the message could not go.
  */
-export async function ask(to: AgentTask | typeof NEW_SESSION, text: string, kind: JobKind): Promise<AgentTask | null> {
+export async function ask(
+  to: AgentTask | typeof NEW_SESSION,
+  text: string,
+  kind: JobKind,
+  options: { mode?: string } = {},
+): Promise<AgentTask | null> {
   try {
     let task: AgentTask | null;
-    if (to === NEW_SESSION) task = await startSession(text);
+    if (to === NEW_SESSION) task = await startSession(text, options.mode);
     else {
       await call(commands.agentPrompt(to.id, { text, files: [], images: [] }, false));
       task = to;

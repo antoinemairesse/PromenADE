@@ -107,7 +107,9 @@ export async function reviewWithAi(): Promise<boolean> {
   const to = await reviewer(files);
   if (!to) return false;
   const prompt = reviewPrompt(target, files, useReviewLanguage.getState().language);
-  return (await ask(to, prompt, "review")) !== null;
+  // A review only reads: a session started for it runs in auto mode, so it is not stopped for
+  // every command it runs to read the changes.
+  return (await ask(to, prompt, "review", { mode: "auto" })) !== null;
 }
 
 /** The review language's name in the UI. */
