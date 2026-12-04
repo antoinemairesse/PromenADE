@@ -1,0 +1,22 @@
+.tools {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding-bottom: 4px;
+}
+.tool {
+  display: grid;
+  place-items: center;
+  width: var(--stripe-icon-button);
+  height: var(--stripe-icon-button);
+  border: 0;
+  border-radius: var(--radius-control);
+  background: none;
+  color: var(--fg-icon, var(--fg-secondary));
+  cursor: pointer;
+}
+.tool:hover {
+  background: var(--bg-stripe-hover, var(--bg-hover));
+  color: var(--fg);
+}

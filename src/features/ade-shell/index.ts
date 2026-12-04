@@ -8,6 +8,7 @@ import "./dock.css";
 import { activate as comment } from "@/features/ade-comment";
 import { activate as mcp } from "@/features/ade-mcp";
 import { activate as review } from "@/features/ade-review";
+import { activate as sessions } from "@/features/ade-sessions";
 import { activate as simple } from "@/features/ade-simple";
 import { activate as tests } from "@/features/ade-tests";
 import { activate as usage } from "@/features/ade-usage";
@@ -22,6 +23,7 @@ const FEATURES: Array<[string, () => void | (() => void)]> = [
   ["ade-mcp", mcp],
   ["ade-tests", tests],
   ["ade-usage", usage],
+  ["ade-sessions", sessions],
   ["ade-simple", simple],
 ];
 

@@ -43,13 +43,6 @@
   display: flex;
   flex-direction: column;
   gap: 4px;
-  --level: var(--accent);
-}
-.limit[data-level="warning"] {
-  --level: var(--warning);
-}
-.limit[data-level="critical"] {
-  --level: var(--danger);
 }
 .limitText {
   display: flex;
@@ -121,4 +114,46 @@
 }
 .dot[data-status="ready"] {
   background: var(--success);
+}
+
+/* Ring: the 5-hour window, at the foot of the tool window bar. */
+.ringButton {
+  display: grid;
+  place-items: center;
+  width: var(--stripe-icon-button, 40px);
+  height: var(--stripe-icon-button, 40px);
+  border: 0;
+  border-radius: var(--radius-control);
+  background: none;
+  cursor: pointer;
+}
+.ringButton:hover,
+.ringButton[aria-expanded="true"] {
+  background: var(--bg-stripe-hover, var(--bg-hover));
+}
+/* Blue, yellow, orange, red as the window fills (model.ts heat). */
+[data-heat="blue"] {
+  --level: #4c9aff;
+}
+[data-heat="yellow"] {
+  --level: #e3b341;
+}
+[data-heat="orange"] {
+  --level: #f0883e;
+}
+[data-heat="red"] {
+  --level: #f85149;
+}
+.track,
+.arc {
+  fill: none;
+  stroke-width: 3;
+}
+.track {
+  stroke: color-mix(in srgb, var(--fg-muted) 30%, transparent);
+}
+.arc {
+  stroke: var(--level);
+  stroke-linecap: round;
+  transition: stroke-dasharray 0.4s ease;
 }

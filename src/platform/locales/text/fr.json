@@ -6059,7 +6059,17 @@
   "The IDE's MCP server is off, so the agent cannot show its review here (the plan of the files, the notes in the code). Turn it on? It only listens on this computer.": "Le serveur MCP de l'IDE est désactivé : l'agent ne peut pas afficher sa review ici (le plan des fichiers, les notes dans le code). L'activer ? Il n'écoute que sur cet ordinateur.",
   "Turn On": "Activer",
   "The IDE's MCP server is off: the AI review can't show up here.": "Le serveur MCP de l'IDE est désactivé : la review IA ne peut pas s'afficher ici.",
-  "Full View": "Vue complète",
   "Simple View": "Vue simplifiée",
-  "Shows only what is used every day: files, Git, the review and the agents on one bar, Claude's usage, the project and branch.": "N'affiche que l'essentiel du quotidien : fichiers, Git, review et agents sur une seule barre, l'usage Claude, le projet et la branche."
+  "Shows only what is used every day: files, Git, the review and the agents on one bar, Claude's usage, the project and branch.": "N'affiche que l'essentiel du quotidien : fichiers, Git, review et agents sur une seule barre, l'usage Claude, le projet et la branche.",
+  "Sessions": "Sessions",
+  "{m}m ago": "il y a {m} min",
+  "{h}h ago": "il y a {h} h",
+  "{d}d ago": "il y a {d} j",
+  "{w}w ago": "il y a {w} sem.",
+  "Filter sessions": "Filtrer les sessions",
+  "Archive {title}": "Archiver {title}",
+  "No session matches": "Aucune session ne correspond",
+  "No session yet": "Aucune session pour l'instant",
+  "Show the Full IDE": "Afficher l'IDE complet",
+  "Switch to the Simple View": "Passer à la vue simplifiée"
 }

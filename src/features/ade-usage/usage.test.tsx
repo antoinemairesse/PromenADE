@@ -9,7 +9,7 @@ vi.mock("@/features/agents/store", async (original) => ({
 
 import type { AgentLimit, AgentTask } from "@/bindings";
 import { useAgents } from "@/features/agents/store";
-import { claudeSessions, level, savedLimits, shownLimits, tightest } from "./model";
+import { claudeSessions, heat, level, savedLimits, shownLimits, tightest } from "./model";
 import { UsageStatus } from "./UsageStatus";
 
 const NOW = 1_000_000_000_000;
@@ -48,6 +48,7 @@ describe("usage model", () => {
     expect(tightest(shown)?.window).toBe("seven_day");
     expect(tightest([])).toBeNull();
     expect([level(10), level(75), level(95)]).toEqual(["ok", "warning", "critical"]);
+    expect([heat(10), heat(60), heat(80), heat(95)]).toEqual(["blue", "yellow", "orange", "red"]);
   });
 
   it("lists the open Claude sessions, those waiting for the user first", () => {
@@ -94,5 +95,19 @@ describe("UsageStatus", () => {
     expect(screen.getByRole("button").textContent).toBe("Claude5h 12%");
     act(() => useAgents.setState({ limits: new Map([["claude", [limit("five_hour", 15)]]]) }));
     expect(screen.getByRole("button").textContent).toBe("Claude5h 15%");
+  });
+
+  it("as a ring, fills it to the 5-hour window, and opens the windows without the sessions", () => {
+    useAgents.setState({
+      limits: new Map([["claude", [limit("five_hour", 80), limit("seven_day", 10)]]]),
+      tasks: new Map([["t1", task("t1", "running")]]),
+    });
+    render(<UsageStatus variant="ring" />);
+    const button = screen.getByRole("button", { name: "Claude Usage" });
+    expect(button.textContent).toBe("");
+    expect(button.querySelector("svg")?.dataset.heat).toBe("orange");
+    fireEvent.click(button);
+    expect(screen.getByText("Weekly limit")).toBeTruthy();
+    expect(screen.queryByText("Task t1")).toBeNull();
   });
 });

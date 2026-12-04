@@ -26,6 +26,10 @@ export function tightest(limits: readonly AgentLimit[]): AgentLimit | null {
 /** How full a window is: ok below 70%, warning below 90%, then critical. */
 export const level = (percent: number) => (percent >= 90 ? "critical" : percent >= 70 ? "warning" : "ok");
 
+/** The colour of a window's use: blue below 50%, yellow below 75%, orange below 90%, then red. */
+export const heat = (percent: number) =>
+  percent >= 90 ? "red" : percent >= 75 ? "orange" : percent >= 50 ? "yellow" : "blue";
+
 export function savedLimits(): AgentLimit[] {
   try {
     const raw = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "[]") as unknown;
