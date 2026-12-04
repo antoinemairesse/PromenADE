@@ -3,6 +3,8 @@ import { EditorView } from "@codemirror/view";
 import type { AgentTask } from "@/bindings";
 import type { EditorDocContext } from "@/editor/api";
 import { useAgents } from "@/features/agents/store";
+import type { ProjectInfo } from "@/platform/ipc";
+import { useProject } from "@/platform/project";
 import { addDraft, resetDrafts, useDrafts } from "./drafts";
 import { commentEditorExtension, openComposer } from "./editor";
 
@@ -13,6 +15,7 @@ const ctx = { doc: 1, path: PATH, language: "ts", uiMode: null, readOnly: false 
 
 beforeEach(() => {
   resetDrafts();
+  useProject.setState({ project: { root: "/repo" } as ProjectInfo });
   useAgents.setState({
     tasks: new Map([["t", { id: "t", title: "t", status: "ready", cwd: "/repo", updatedMs: 1 } as AgentTask]]),
   });
@@ -30,6 +33,7 @@ describe("comments in the editor", () => {
   it("shows a comment under its code with the bar to send it, and deletes it", async () => {
     addDraft({ path: PATH, from: 2, to: 2, code: "two", text: "rename" });
     addDraft({ path: "/repo/other.ts", from: 1, to: 1, code: "x", text: "elsewhere" });
+    addDraft({ path: "/another-project/x.ts", from: 1, to: 1, code: "x", text: "not counted" });
     await flush();
     expect(cards().map((c) => c.querySelector(".ade-comment-text")?.textContent)).toEqual(["rename"]);
     expect(view.dom.querySelector(".ade-comment-bar")?.textContent).toContain("2 comments not sent");
@@ -38,7 +42,7 @@ describe("comments in the editor", () => {
     del.click();
     await flush();
     expect(cards()).toEqual([]);
-    expect(useDrafts.getState().drafts.map((d) => d.text)).toEqual(["elsewhere"]);
+    expect(useDrafts.getState().drafts.map((d) => d.text)).toEqual(["elsewhere", "not counted"]);
   });
 
   it("edits a comment in place", async () => {

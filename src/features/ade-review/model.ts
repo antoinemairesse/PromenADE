@@ -28,6 +28,9 @@ export function joinPath(root: string, rel: string): string {
  * The files of a review: those that differ from the base in the working tree, plus untracked
  * files (an agent's new files are part of what is reviewed). Sorted by path.
  */
+/** The IDE's own files in the project (`.openidea/`), not part of the changes to review. */
+const isIdeData = (rel: string) => rel === ".openidea" || rel.startsWith(".openidea/");
+
 export function reviewFiles(
   root: string,
   changed: readonly ChangedFile[],
@@ -35,12 +38,12 @@ export function reviewFiles(
 ): ReviewFile[] {
   const byRel = new Map<string, ReviewFile>();
   for (const c of changed) {
-    if (c.kind === "ignored") continue;
+    if (c.kind === "ignored" || isIdeData(c.path)) continue;
     byRel.set(c.path, { path: joinPath(root, c.path), rel: c.path, kind: c.kind, oldRel: c.oldPath });
   }
   for (const s of status) {
     const rel = s.relPath.replace(/\\/g, "/");
-    if (s.unstaged !== "untracked" || byRel.has(rel)) continue;
+    if (s.unstaged !== "untracked" || byRel.has(rel) || isIdeData(rel)) continue;
     byRel.set(rel, { path: s.path, rel, kind: "untracked", oldRel: null });
   }
   return [...byRel.values()].sort((a, b) => a.rel.localeCompare(b.rel));

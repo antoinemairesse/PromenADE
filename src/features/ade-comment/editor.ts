@@ -18,7 +18,16 @@ import {
 } from "@codemirror/view";
 import type { EditorDocContext } from "@/editor/api";
 import { tx } from "@/platform/i18n";
-import { addDraft, deleteDraft, editDraft, moveDrafts, sendDrafts, updateDraft, useDrafts } from "./drafts";
+import {
+  addDraft,
+  deleteDraft,
+  editDraft,
+  moveDrafts,
+  projectDrafts,
+  sendDrafts,
+  updateDraft,
+  useDrafts,
+} from "./drafts";
 import type { Draft } from "./model";
 
 /** The lines a comment on `state`'s selection is about: the selected ones, else the caret's. */
@@ -272,7 +281,8 @@ function sendBar(): Panel {
   const send = button(tx("Send to Agent"), "ade-comment-primary", () => void sendDrafts());
   dom.append(label, send);
   const render = () => {
-    const { drafts, sending } = useDrafts.getState();
+    const { sending } = useDrafts.getState();
+    const drafts = projectDrafts();
     label.textContent = drafts.length === 1 ? tx("1 comment not sent") : tx`${drafts.length} comments not sent`;
     send.disabled = sending;
   };
@@ -282,7 +292,7 @@ function sendBar(): Panel {
 }
 
 const barField = StateField.define<boolean>({
-  create: () => useDrafts.getState().drafts.length > 0,
+  create: () => projectDrafts().length > 0,
   update(on, tr) {
     for (const e of tr.effects) if (e.is(setBar)) on = e.value;
     return on;
@@ -308,7 +318,7 @@ function sync(path: string) {
         effects.push(setDrafts.of({ drafts: mine, editing: editingMine }));
       shown = mine;
       editing = editingMine;
-      const wantBar = state.drafts.length > 0;
+      const wantBar = projectDrafts(state.drafts).length > 0;
       if (wantBar !== bar) effects.push(setBar.of(wantBar));
       bar = wantBar;
       if (effects.length) view.dispatch({ effects });

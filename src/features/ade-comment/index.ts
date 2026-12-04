@@ -8,7 +8,7 @@ import { activeEditor, registerEditorContribution } from "@/editor/api";
 import { registerActions } from "@/platform/actions";
 import { isVirtualUri } from "@/platform/virtualDocs";
 import { registerMenuGroup } from "@/workbench/contributions";
-import { useDrafts, sendDrafts } from "./drafts";
+import { projectDrafts, sendDrafts, useDrafts } from "./drafts";
 import { commentEditorExtension, openComposer } from "./editor";
 
 export const COMMENT_ACTION = "promenade.commentForAgent";
@@ -40,12 +40,12 @@ export function activate(): () => void {
       {
         id: "promenade.sendComments",
         title: "Send Comments to Agent",
-        description: "Sends every comment not sent yet to the agent sessions working on their files.",
+        description: "Sends every comment of this project not sent yet to the agent sessions working on its files.",
         category: "Agents",
         icon: "toolwindow-agents",
         when: "projectOpen",
         keywords: ["agent", "claude", "comment", "review", "send"],
-        enabled: () => useDrafts.getState().drafts.length > 0 && !useDrafts.getState().sending,
+        enabled: () => projectDrafts().length > 0 && !useDrafts.getState().sending,
         run: async () => {
           await sendDrafts();
         },

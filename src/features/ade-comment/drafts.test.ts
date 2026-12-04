@@ -10,6 +10,8 @@ vi.mock("@/platform/ipc", async (original) => {
 
 import type { AgentTask } from "@/bindings";
 import { useAgents } from "@/features/agents/store";
+import type { ProjectInfo } from "@/platform/ipc";
+import { useProject } from "@/platform/project";
 import {
   addDraft,
   deleteDraft,
@@ -26,9 +28,10 @@ const draft = (path: string, from: number, text: string) => ({ path, from, to: f
 
 beforeEach(() => {
   resetDrafts();
+  useProject.setState({ project: { root: "/repo" } as ProjectInfo });
   useAgents.setState({
     tasks: new Map([
-      ["root", task("root", "/repo")],
+      ["root", task("root", "/repo/app")],
       ["wt", task("wt", "/repo/.wt/feat")],
     ]),
   });
@@ -37,11 +40,12 @@ beforeEach(() => {
 afterEach(() => {
   vi.clearAllMocks();
   useAgents.setState({ tasks: new Map() });
+  useProject.setState({ project: null });
 });
 
 describe("drafts", () => {
   it("adds, edits, moves and deletes comments, and keeps them across restarts", () => {
-    const a = addDraft(draft("/repo/a.ts", 3, "first"));
+    const a = addDraft(draft("/repo/app/a.ts", 3, "first"));
     editDraft(a.id);
     updateDraft(a.id, "changed");
     expect(useDrafts.getState()).toMatchObject({ editing: null, drafts: [{ id: a.id, text: "changed" }] });
@@ -57,9 +61,9 @@ describe("drafts", () => {
 
 describe("sendDrafts", () => {
   it("sends all comments in one message per session, then forgets them", async () => {
-    addDraft(draft("/repo/a.ts", 3, "one"));
+    addDraft(draft("/repo/app/a.ts", 3, "one"));
     addDraft(draft("/repo/.wt/feat/b.ts", 1, "two"));
-    addDraft(draft("/repo/a.ts", 1, "three"));
+    addDraft(draft("/repo/app/a.ts", 1, "three"));
     expect(await sendDrafts()).toBe(3);
     expect(mocks.agentPrompt).toHaveBeenCalledTimes(2);
     const [rootCall, wtCall] = mocks.agentPrompt.mock.calls;
@@ -74,7 +78,7 @@ describe("sendDrafts", () => {
   });
 
   it("keeps the comments that could not be sent", async () => {
-    addDraft(draft("/repo/a.ts", 1, "sent"));
+    addDraft(draft("/repo/app/a.ts", 1, "sent"));
     addDraft(draft("/repo/.wt/feat/b.ts", 1, "failed"));
     mocks.agentPrompt.mockImplementation((id: string) =>
       Promise.resolve(
@@ -88,8 +92,8 @@ describe("sendDrafts", () => {
   });
 
   it("asks which session gets the comments on files no session works on", async () => {
-    addDraft(draft("/repo/a.ts", 1, "root file"));
-    addDraft(draft("/elsewhere/c.ts", 2, "orphan"));
+    addDraft(draft("/repo/app/a.ts", 1, "root file"));
+    addDraft(draft("/repo/c.ts", 2, "orphan"));
     mocks.pick.mockResolvedValue(["root"]);
     expect(await sendDrafts()).toBe(2);
     expect(mocks.pick).toHaveBeenCalledWith(
@@ -98,11 +102,11 @@ describe("sendDrafts", () => {
       }),
     );
     expect(mocks.agentPrompt).toHaveBeenCalledTimes(1);
-    expect(mocks.agentPrompt.mock.calls[0]![1].text).toContain("`/elsewhere/c.ts` line 2:");
+    expect(mocks.agentPrompt.mock.calls[0]![1].text).toContain("`/repo/c.ts` line 2:");
   });
 
   it("keeps those comments when no session is picked, or none is open", async () => {
-    addDraft(draft("/elsewhere/c.ts", 1, "orphan"));
+    addDraft(draft("/repo/c.ts", 1, "orphan"));
     mocks.pick.mockResolvedValue(null);
     expect(await sendDrafts()).toBe(0);
 
@@ -113,5 +117,13 @@ describe("sendDrafts", () => {
     );
     expect(mocks.agentPrompt).not.toHaveBeenCalled();
     expect(useDrafts.getState().drafts).toHaveLength(1);
+  });
+
+  it("leaves the comments of other projects for them", async () => {
+    addDraft(draft("/repo/app/a.ts", 1, "here"));
+    addDraft(draft("/other/b.ts", 1, "there"));
+    expect(await sendDrafts()).toBe(1);
+    expect(mocks.pick).not.toHaveBeenCalled();
+    expect(useDrafts.getState().drafts.map((d) => d.text)).toEqual(["there"]);
   });
 });

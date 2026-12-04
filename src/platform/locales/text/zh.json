@@ -12635,7 +12635,7 @@
   "{length} comments not sent": "{length} 条评论未发送",
   "Ctrl+Enter to save": "Ctrl+Enter 保存",
   "Send Comments to Agent": "将评论发送给代理",
-  "Sends every comment not sent yet to the agent sessions working on their files.": "将所有尚未发送的评论发送给处理其文件的代理会话。",
+  "Sends every comment of this project not sent yet to the agent sessions working on its files.": "将此项目所有尚未发送的评论发送给处理其文件的代理会话。",
   "No agent session to send the comments to": "没有可发送评论的代理会话",
   "Start a session in the Agents window, then send them again.": "在代理窗口中启动会话，然后再次发送。",
   "Send the Comments to Which Session?": "将评论发送到哪个会话？",

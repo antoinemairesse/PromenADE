@@ -5733,7 +5733,7 @@
   "{length} comments not sent": "{length} comments not sent",
   "Ctrl+Enter to save": "Ctrl+Enter to save",
   "Send Comments to Agent": "Send Comments to Agent",
-  "Sends every comment not sent yet to the agent sessions working on their files.": "Sends every comment not sent yet to the agent sessions working on their files.",
+  "Sends every comment of this project not sent yet to the agent sessions working on its files.": "Sends every comment of this project not sent yet to the agent sessions working on its files.",
   "Send to Agent": "Send to Agent",
   "Comment": "Comment",
   "No agent session to send the comments to": "No agent session to send the comments to",

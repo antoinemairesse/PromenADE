@@ -5,6 +5,7 @@
 import { create } from "zustand";
 import { useAgents } from "@/features/agents/store";
 import { tx } from "@/platform/i18n";
+import { useProject } from "@/platform/project";
 import { call, commands } from "@/platform/ipc";
 import { pickItems } from "@/workbench/inputDialogs";
 import { notify } from "@/workbench/notificationStore";
@@ -74,6 +75,12 @@ export function moveDrafts(lines: ReadonlyMap<string, readonly [number, number]>
   }));
 }
 
+/** The comments on files of the open project: those of other projects wait for theirs. */
+export function projectDrafts(drafts: readonly Draft[] = useDrafts.getState().drafts): Draft[] {
+  const root = useProject.getState().project?.root;
+  return root ? drafts.filter((d) => relativeTo(root, d.path) !== null) : [];
+}
+
 export const resetDrafts = () => useDrafts.setState({ drafts: [], editing: null, sending: false });
 
 /** The comments grouped by the session they go to; those of files no session works on under `null`. */
@@ -98,7 +105,8 @@ const openSessions = () =>
  * Comments on files no session works on go to a session the user picks.
  */
 export async function sendDrafts(): Promise<number> {
-  const { drafts, sending } = useDrafts.getState();
+  const { sending } = useDrafts.getState();
+  const drafts = projectDrafts();
   if (sending || !drafts.length) return 0;
   const groups = draftsBySession(drafts);
   const orphans = groups.get(null);

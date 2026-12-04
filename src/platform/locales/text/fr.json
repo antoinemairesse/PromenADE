@@ -5992,7 +5992,7 @@
   "{length} comments not sent": "{length} commentaires non envoyés",
   "Ctrl+Enter to save": "Ctrl+Entrée pour enregistrer",
   "Send Comments to Agent": "Envoyer les commentaires à l'agent",
-  "Sends every comment not sent yet to the agent sessions working on their files.": "Envoie tous les commentaires non encore envoyés aux sessions d'agent qui travaillent sur leurs fichiers.",
+  "Sends every comment of this project not sent yet to the agent sessions working on its files.": "Envoie tous les commentaires de ce projet non encore envoyés aux sessions d'agent qui travaillent sur ses fichiers.",
   "No agent session to send the comments to": "Aucune session d'agent à qui envoyer les commentaires",
   "Start a session in the Agents window, then send them again.": "Lancez une session dans la fenêtre Agents, puis renvoyez-les.",
   "Send the Comments to Which Session?": "Envoyer les commentaires à quelle session ?",

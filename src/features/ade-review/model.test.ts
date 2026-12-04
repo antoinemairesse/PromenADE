@@ -47,6 +47,15 @@ describe("reviewFiles", () => {
     ]);
   });
 
+  it("leaves out the IDE's own files", () => {
+    const files = reviewFiles(
+      "/repo",
+      [changed(".openidea/workspace.toml", "modified"), changed("a.ts", "modified")],
+      [status("/repo/.openidea/.gitignore", ".openidea/.gitignore", "untracked")],
+    );
+    expect(files.map((f) => f.rel)).toEqual(["a.ts"]);
+  });
+
   it("keeps the diff's entry when a file is also in the status", () => {
     const files = reviewFiles("/repo", [changed("a.ts", "added")], [status("/repo/a.ts", "a.ts", "untracked")]);
     expect(files.map((f) => f.kind)).toEqual(["added"]);
