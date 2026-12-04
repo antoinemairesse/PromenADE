@@ -5772,5 +5772,11 @@
   "The review could not be asked to {title}": "The review could not be asked to {title}",
   "{title} is reviewing the changes": "{title} is reviewing the changes",
   "Review with AI": "Review with AI",
-  "Asks the agent session working on the changes to review them: a plan of the files sorted by risk, and notes between the lines of code.": "Asks the agent session working on the changes to review them: a plan of the files sorted by risk, and notes between the lines of code."
+  "Asks the agent session working on the changes to review them: a plan of the files sorted by risk, and notes between the lines of code.": "Asks the agent session working on the changes to review them: a plan of the files sorted by risk, and notes between the lines of code.",
+  "Show each test as the line saying what it checks": "Show each test as the line saying what it checks",
+  "Test mode: off": "Test mode: off",
+  "Test mode: on": "Test mode: on",
+  "Show the test's code": "Show the test's code",
+  "Test Mode": "Test Mode",
+  "Shows each test of a test file as the one line saying what it checks; click a line to see the test's code.": "Shows each test of a test file as the one line saying what it checks; click a line to see the test's code."
 }

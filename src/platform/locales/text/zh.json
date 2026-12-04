@@ -12667,5 +12667,11 @@
   "The review could not be asked to {title}": "无法请求 {title} 进行审查",
   "{title} is reviewing the changes": "{title} 正在审查更改",
   "Review with AI": "AI 审查",
-  "Asks the agent session working on the changes to review them: a plan of the files sorted by risk, and notes between the lines of code.": "请处理这些更改的代理会话审查它们：按风险排序的文件计划，以及代码行之间的注释。"
+  "Asks the agent session working on the changes to review them: a plan of the files sorted by risk, and notes between the lines of code.": "请处理这些更改的代理会话审查它们：按风险排序的文件计划，以及代码行之间的注释。",
+  "Show each test as the line saying what it checks": "将每个测试显示为说明其检查内容的一行",
+  "Test mode: off": "测试模式：关",
+  "Test mode: on": "测试模式：开",
+  "Show the test's code": "显示测试代码",
+  "Test Mode": "测试模式",
+  "Shows each test of a test file as the one line saying what it checks; click a line to see the test's code.": "将测试文件中的每个测试显示为说明其检查内容的一行；点击该行查看测试代码。"
 }

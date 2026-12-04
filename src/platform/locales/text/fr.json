@@ -6026,5 +6026,12 @@
   "The review could not be asked to {title}": "Impossible de demander la review à {title}",
   "{title} is reviewing the changes": "{title} relit les changements",
   "Review with AI": "Review IA",
-  "Asks the agent session working on the changes to review them: a plan of the files sorted by risk, and notes between the lines of code.": "Demande à la session d'agent qui travaille sur les changements de les relire : un plan des fichiers triés par risque, et des notes entre les lignes de code."
+  "Asks the agent session working on the changes to review them: a plan of the files sorted by risk, and notes between the lines of code.": "Demande à la session d'agent qui travaille sur les changements de les relire : un plan des fichiers triés par risque, et des notes entre les lignes de code.",
+  "Show each test as the line saying what it checks": "Afficher chaque test comme la ligne qui dit ce qu'il vérifie",
+  "Test mode: off": "Mode test : désactivé",
+  "Test mode: on": "Mode test : activé",
+  "Show the test's code": "Afficher le code du test",
+  "Test Mode": "Mode test",
+  "Shows each test of a test file as the one line saying what it checks; click a line to see the test's code.": "Affiche chaque test d'un fichier de test comme la ligne qui dit ce qu'il vérifie ; cliquez sur une ligne pour voir le code du test.",
+  "1 line": "1 ligne"
 }

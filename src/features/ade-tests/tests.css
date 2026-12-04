@@ -1,0 +1,26 @@
+/* Test mode (editor.ts): a test's body shown as the one line saying what it checks. */
+.ade-test-summary {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  color: var(--fg-secondary);
+  font-style: italic;
+  cursor: pointer;
+}
+
+.ade-test-summary:hover .ade-test-summary-text {
+  color: var(--fg);
+  text-decoration: underline;
+}
+
+.ade-test-summary-mark {
+  color: var(--accent);
+  font-style: normal;
+}
+
+.ade-test-summary-size {
+  color: var(--fg-muted);
+  font-family: var(--font-ui);
+  font-size: var(--fs-small);
+  font-style: normal;
+}

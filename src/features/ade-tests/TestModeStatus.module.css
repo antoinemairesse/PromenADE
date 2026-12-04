@@ -1,0 +1,18 @@
+.item {
+  display: inline-flex;
+  align-items: center;
+  height: 100%;
+  padding: 0 6px;
+  border: 0;
+  border-radius: var(--radius-small);
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.item:hover {
+  background: var(--bg-hover);
+}
+.item[aria-pressed="true"] {
+  color: var(--accent);
+}
