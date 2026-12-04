@@ -9,7 +9,8 @@ import { registerActions } from "@/platform/actions";
 import { onIdeEvent } from "@/platform/ipc";
 import { useProject } from "@/platform/project";
 import { registerToolWindow, toolWindowService } from "@/workbench/contributions";
-import { reviewWithAi } from "./aiReview";
+import { chooseReviewLanguage, reviewWithAi } from "./aiReview";
+import { followLineStats } from "./stats";
 import { annotationEditorExtension } from "./annotations";
 import { reviewEditorExtension } from "./editor";
 import { adjacentFile } from "./model";
@@ -58,6 +59,7 @@ function followRepository(): () => void {
 
 export function activate(): () => void {
   const disposers = [
+    followLineStats(),
     registerToolWindow({
       id: REVIEW_TOOL_WINDOW,
       title: "Review",
@@ -136,6 +138,17 @@ export function activate(): () => void {
         },
         run: async () => {
           await reviewWithAi();
+        },
+      },
+      {
+        id: "promenade.review.language",
+        title: "Review Language…",
+        description: "Chooses the language the AI review is written in.",
+        category: "Review",
+        when: "projectOpen",
+        keywords: ["ai", "review", "language", "english", "french"],
+        run: async () => {
+          await chooseReviewLanguage();
         },
       },
       {

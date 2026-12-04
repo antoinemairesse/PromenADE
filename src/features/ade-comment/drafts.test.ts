@@ -1,17 +1,28 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const mocks = vi.hoisted(() => ({ agentPrompt: vi.fn(), notify: vi.fn(), pick: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  agentPrompt: vi.fn(),
+  agentCreate: vi.fn(),
+  pickAgent: vi.fn(),
+  notify: vi.fn(),
+  pick: vi.fn(),
+}));
 vi.mock("@/workbench/notificationStore", () => ({ notify: mocks.notify }));
 vi.mock("@/workbench/inputDialogs", () => ({ pickItems: mocks.pick }));
+vi.mock("@/features/agents/commitMessage", () => ({ pickAgent: mocks.pickAgent }));
 vi.mock("@/platform/ipc", async (original) => {
   const real = await original<typeof import("@/platform/ipc")>();
-  return { ...real, commands: { ...real.commands, agentPrompt: mocks.agentPrompt } };
+  return {
+    ...real,
+    commands: { ...real.commands, agentPrompt: mocks.agentPrompt, agentCreate: mocks.agentCreate },
+  };
 });
 
 import type { AgentTask } from "@/bindings";
 import { useAgents } from "@/features/agents/store";
 import type { ProjectInfo } from "@/platform/ipc";
 import { useProject } from "@/platform/project";
+import { NEW_SESSION, useJobs } from "@/features/ade-agent/session";
 import {
   addDraft,
   deleteDraft,
@@ -98,25 +109,42 @@ describe("sendDrafts", () => {
     expect(await sendDrafts()).toBe(2);
     expect(mocks.pick).toHaveBeenCalledWith(
       expect.objectContaining({
-        items: [expect.objectContaining({ key: "root" }), expect.objectContaining({ key: "wt" })],
+        items: [
+          expect.objectContaining({ key: NEW_SESSION }),
+          expect.objectContaining({ key: "root" }),
+          expect.objectContaining({ key: "wt" }),
+        ],
       }),
     );
     expect(mocks.agentPrompt).toHaveBeenCalledTimes(1);
     expect(mocks.agentPrompt.mock.calls[0]![1].text).toContain("`/repo/c.ts` line 2:");
   });
 
-  it("keeps those comments when no session is picked, or none is open", async () => {
+  it("keeps those comments when no session is picked", async () => {
     addDraft(draft("/repo/c.ts", 1, "orphan"));
     mocks.pick.mockResolvedValue(null);
     expect(await sendDrafts()).toBe(0);
-
-    useAgents.setState({ tasks: new Map() });
-    expect(await sendDrafts()).toBe(0);
-    expect(mocks.notify).toHaveBeenCalledWith(
-      expect.objectContaining({ title: "No agent session to send the comments to" }),
-    );
     expect(mocks.agentPrompt).not.toHaveBeenCalled();
     expect(useDrafts.getState().drafts).toHaveLength(1);
+  });
+
+  it("starts a session for them when none is open, and follows its work", async () => {
+    useAgents.setState({ tasks: new Map() });
+    addDraft(draft("/repo/c.ts", 1, "orphan"));
+    mocks.pickAgent.mockReturnValue({ provider: "claude", config: [] });
+    mocks.agentCreate.mockResolvedValue({ status: "ok", data: task("new", "/repo") });
+    expect(await sendDrafts()).toBe(1);
+    expect(mocks.pick).not.toHaveBeenCalled();
+    expect(mocks.agentCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        provider: "claude",
+        isolation: "local",
+        prompt: expect.objectContaining({ text: expect.stringContaining("`c.ts` line 1:") }),
+      }),
+    );
+    expect(useAgents.getState().tasks.has("new")).toBe(true);
+    expect(useJobs.getState().jobs.comments?.task).toBe("new");
+    useJobs.setState({ jobs: {} });
   });
 
   it("leaves the comments of other projects for them", async () => {

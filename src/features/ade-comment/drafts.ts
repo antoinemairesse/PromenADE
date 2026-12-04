@@ -3,11 +3,11 @@
  * "Send to Agent" sends them, one message per agent session.
  */
 import { create } from "zustand";
+import type { AgentTask } from "@/bindings";
+import { ask, chooseSession, NEW_SESSION } from "@/features/ade-agent/session";
 import { useAgents } from "@/features/agents/store";
 import { tx } from "@/platform/i18n";
 import { useProject } from "@/platform/project";
-import { call, commands } from "@/platform/ipc";
-import { pickItems } from "@/workbench/inputDialogs";
 import { notify } from "@/workbench/notificationStore";
 import { draftsMessage, relativeTo, sessionFor, type Draft } from "./model";
 
@@ -94,65 +94,42 @@ export function draftsBySession(drafts: readonly Draft[] = useDrafts.getState().
   return groups;
 }
 
-/** The open sessions, the most recently active first. */
-const openSessions = () =>
-  [...useAgents.getState().tasks.values()]
-    .filter((t) => t.status !== "archived")
-    .sort((a, b) => (b.updatedMs ?? 0) - (a.updatedMs ?? 0));
-
 /**
  * Sends every comment to its session, one message each, and keeps those that could not go.
- * Comments on files no session works on go to a session the user picks.
+ * Comments on files no session works on go to a session the user picks, or a new one. The
+ * user stays where they are: the Review window shows the sessions' progress.
  */
 export async function sendDrafts(): Promise<number> {
   const { sending } = useDrafts.getState();
   const drafts = projectDrafts();
   if (sending || !drafts.length) return 0;
-  const groups = draftsBySession(drafts);
-  const orphans = groups.get(null);
+  const groups = new Map<AgentTask | typeof NEW_SESSION, Draft[]>();
+  const tasks = useAgents.getState().tasks;
+  for (const [taskId, group] of draftsBySession(drafts)) {
+    const task = taskId ? tasks.get(taskId) : undefined;
+    if (task) groups.set(task, group);
+  }
+  const orphans = draftsBySession(drafts).get(null);
   if (orphans) {
-    groups.delete(null);
-    const sessions = openSessions();
-    if (!sessions.length) {
-      notify({
-        level: "info",
-        title: tx("No agent session to send the comments to"),
-        body: tx("Start a session in the Agents window, then send them again."),
-      });
-    } else {
-      const [chosen] =
-        (await pickItems({
-          title: tx("Send the Comments to Which Session?"),
-          items: sessions.map((t) => ({ key: t.id, label: t.title, description: t.cwd })),
-          multiple: false,
-        })) ?? [];
-      if (chosen) groups.set(chosen, [...(groups.get(chosen) ?? []), ...orphans]);
-    }
+    const to = await chooseSession(tx("Send the Comments to Which Session?"));
+    if (to) groups.set(to, [...(groups.get(to) ?? []), ...orphans]);
   }
   useDrafts.setState({ sending: true, editing: null });
   const sent = new Set<string>();
   try {
-    for (const [taskId, group] of groups) {
-      const task = taskId ? useAgents.getState().tasks.get(taskId) : undefined;
+    for (const [to, group] of groups) {
+      const root = to === NEW_SESSION ? (useProject.getState().project?.root ?? null) : to.cwd;
+      const text = draftsMessage(group.map((d) => ({ ...d, rel: (root && relativeTo(root, d.path)) ?? d.path })));
+      // Sequential on purpose: one failure must not hide which sessions got their comments.
+      // oxlint-disable-next-line no-await-in-loop
+      const task = await ask(to, text, "comments");
       if (!task) continue;
-      const text = draftsMessage(group.map((d) => ({ ...d, rel: relativeTo(task.cwd, d.path) ?? d.path })));
-      try {
-        // Sequential on purpose: one failure must not hide which sessions got their comments.
-        // oxlint-disable-next-line no-await-in-loop
-        await call(commands.agentPrompt(task.id, { text, files: [], images: [] }, false));
-        for (const d of group) sent.add(d.id);
-        notify({
-          level: "info",
-          title:
-            group.length === 1 ? tx`Comment sent to ${task.title}` : tx`${group.length} comments sent to ${task.title}`,
-        });
-      } catch (e) {
-        notify({
-          level: "error",
-          title: tx`The comments could not be sent to ${task.title}`,
-          body: e instanceof Error ? e.message : String(e),
-        });
-      }
+      for (const d of group) sent.add(d.id);
+      notify({
+        level: "info",
+        title:
+          group.length === 1 ? tx`Comment sent to ${task.title}` : tx`${group.length} comments sent to ${task.title}`,
+      });
     }
   } finally {
     useDrafts.setState((s) => ({ drafts: s.drafts.filter((d) => !sent.has(d.id)), sending: false }));

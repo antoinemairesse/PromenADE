@@ -1,17 +1,59 @@
 /**
  * Review with AI (feature 4): asks an agent session to review the branch's changes and show
  * its review in the IDE with PromenADE's MCP tools: a plan of the files sorted by risk
- * (`show_review_plan`) and notes between the lines (`annotate_code`).
+ * (`show_review_plan`) and notes between the lines (`annotate_code`). The session working on
+ * the changes reviews them, else one the user picks or a new one; the user stays where they
+ * are while the Review window shows the progress. The review is written in the language the
+ * user chose (English by default).
  */
+import { create } from "zustand";
 import type { AgentTask } from "@/bindings";
+import { ask, chooseSession, NEW_SESSION, openSessions } from "@/features/ade-agent/session";
 import { sessionFor } from "@/features/ade-comment/model";
-import { openTask, useAgents } from "@/features/agents/store";
 import { tx } from "@/platform/i18n";
-import { call, commands } from "@/platform/ipc";
-import { pickItems } from "@/workbench/inputDialogs";
-import { notify } from "@/workbench/notificationStore";
+import { chooseItem } from "@/workbench/inputDialogs";
 import type { ReviewFile } from "./model";
 import { useReview } from "./store";
+
+/** The languages offered for reviews, by the name the agent is told, with their names in the UI. */
+export const REVIEW_LANGUAGES: Record<string, () => string> = {
+  English: () => tx("English"),
+  French: () => tx("French"),
+  German: () => tx("German"),
+  Spanish: () => tx("Spanish"),
+  Italian: () => tx("Italian"),
+  Portuguese: () => tx("Portuguese"),
+  Chinese: () => tx("Chinese"),
+  Japanese: () => tx("Japanese"),
+};
+const LANGUAGE_KEY = "promenade.review.language";
+
+function savedLanguage(): string {
+  try {
+    return localStorage.getItem(LANGUAGE_KEY) ?? "English";
+  } catch {
+    return "English";
+  }
+}
+
+export const useReviewLanguage = create<{ language: string }>(() => ({ language: savedLanguage() }));
+
+export function setReviewLanguage(language: string): void {
+  useReviewLanguage.setState({ language });
+  try {
+    localStorage.setItem(LANGUAGE_KEY, language);
+  } catch {
+    // Storage unavailable: the language holds for this session.
+  }
+}
+
+/** Asks the user which language reviews are written in. */
+export async function chooseReviewLanguage(): Promise<void> {
+  const names = Object.entries(REVIEW_LANGUAGES).map(([language, name]) => [name(), language] as const);
+  const chosen = await chooseItem({ title: tx("Review Language"), items: names.map(([name]) => name) });
+  const language = names.find(([name]) => name === chosen)?.[1];
+  if (language) setReviewLanguage(language);
+}
 
 const KIND: Partial<Record<ReviewFile["kind"], string>> = {
   added: "added",
@@ -21,7 +63,7 @@ const KIND: Partial<Record<ReviewFile["kind"], string>> = {
 };
 
 /** The message asking a session to review `files`, changed against `target`. */
-export function reviewPrompt(target: string, files: readonly ReviewFile[]): string {
+export function reviewPrompt(target: string, files: readonly ReviewFile[], language = "English"): string {
   const list = files.map((f) => {
     const kind = KIND[f.kind];
     const from = f.oldRel ? ` (from ${f.oldRel})` : "";
@@ -38,19 +80,16 @@ export function reviewPrompt(target: string, files: readonly ReviewFile[]): stri
     "2. Call `clear_annotations`, then `show_review_plan` with every file: its risk (high: logic, security or data that can break; trivial: renames, formatting, generated code), what changed in one line, and what to check closely when it matters; plus what the changes do overall.",
     "3. Call `annotate_code` on the changes that need explaining: why they were made, what can break (kind `risk`), what you want me to confirm (kind `question`). A few sentences each, on the riskiest files first, 10 notes at most.",
     "4. Answer here with the 3 most important points.",
+    "",
+    `Write the summaries, the notes and your answer in ${language}.`,
   ].join("\n");
 }
 
-const openSessions = () =>
-  [...useAgents.getState().tasks.values()]
-    .filter((t) => t.status !== "archived")
-    .sort((a, b) => (b.updatedMs ?? 0) - (a.updatedMs ?? 0));
-
 /**
  * The session that reviews: the one working on most of the changed files (the innermost folder,
- * so a worktree's own session), else one the user picks.
+ * so a worktree's own session), else one the user picks or a new one.
  */
-async function reviewer(files: readonly ReviewFile[]): Promise<AgentTask | null> {
+async function reviewer(files: readonly ReviewFile[]): Promise<AgentTask | typeof NEW_SESSION | null> {
   const sessions = openSessions();
   const votes = new Map<AgentTask, number>();
   for (const f of files) {
@@ -58,41 +97,18 @@ async function reviewer(files: readonly ReviewFile[]): Promise<AgentTask | null>
     if (t) votes.set(t, (votes.get(t) ?? 0) + 1);
   }
   const own = [...votes].sort((a, b) => b[1] - a[1])[0]?.[0];
-  if (own) return own;
-  if (!sessions.length) {
-    notify({
-      level: "info",
-      title: tx("No agent session to review the changes"),
-      body: tx("Start a session in the Agents window, then ask again."),
-    });
-    return null;
-  }
-  const [chosen] =
-    (await pickItems({
-      title: tx("Review with Which Session?"),
-      items: sessions.map((t) => ({ key: t.id, label: t.title, description: t.cwd })),
-      multiple: false,
-    })) ?? [];
-  return sessions.find((t) => t.id === chosen) ?? null;
+  return own ?? chooseSession(tx("Review with Which Session?"));
 }
 
 /** Asks an agent session to review the running review's changes; false when nothing was sent. */
 export async function reviewWithAi(): Promise<boolean> {
   const { root, target, files, status } = useReview.getState();
   if (!root || !target || status !== "ready" || !files.length) return false;
-  const task = await reviewer(files);
-  if (!task) return false;
-  try {
-    await call(commands.agentPrompt(task.id, { text: reviewPrompt(target, files), files: [], images: [] }, false));
-  } catch (e) {
-    notify({
-      level: "error",
-      title: tx`The review could not be asked to ${task.title}`,
-      body: e instanceof Error ? e.message : String(e),
-    });
-    return false;
-  }
-  openTask(task.id, { focus: false });
-  notify({ level: "info", title: tx`${task.title} is reviewing the changes` });
-  return true;
+  const to = await reviewer(files);
+  if (!to) return false;
+  const prompt = reviewPrompt(target, files, useReviewLanguage.getState().language);
+  return (await ask(to, prompt, "review")) !== null;
 }
+
+/** The review language's name in the UI. */
+export const languageName = (language: string) => REVIEW_LANGUAGES[language]?.() ?? language;

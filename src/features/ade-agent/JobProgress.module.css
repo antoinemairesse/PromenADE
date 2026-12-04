@@ -1,0 +1,50 @@
+.job {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: var(--space-1-5) var(--space-2) 0;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--bg-toolbar-hover);
+  font-size: var(--fs-small);
+}
+.job[data-waiting] {
+  border-color: var(--warning);
+}
+.text {
+  flex: 1;
+  min-width: 0;
+}
+.label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.activity {
+  overflow: hidden;
+  color: var(--fg-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--warning);
+}
+.open {
+  flex: none;
+  padding: 0 6px;
+  height: var(--h-row);
+  border: 0;
+  border-radius: var(--radius-row);
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
+}
+.open:hover {
+  background: var(--bg-hover);
+}

@@ -178,11 +178,30 @@
   color: var(--fg-muted);
   font-size: var(--fs-small);
 }
-.askAi {
+.askRow {
   display: flex;
   align-items: center;
   gap: var(--space-1);
   margin: var(--space-1-5) var(--space-2) 0;
+}
+.language {
+  padding: 0 var(--space-1);
+  height: var(--h-row);
+  border: 0;
+  border-radius: var(--radius-row);
+  background: none;
+  color: var(--fg-muted);
+  font: inherit;
+  cursor: pointer;
+}
+.language:hover {
+  background: var(--bg-toolbar-hover);
+  color: var(--fg);
+}
+.askAi {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
   padding: 0 var(--space-1);
   height: var(--h-row);
   border: 0;
@@ -194,4 +213,38 @@
 }
 .askAi:hover {
   background: var(--bg-toolbar-hover);
+}
+.comments {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  color: var(--accent);
+  font-size: var(--fs-small);
+}
+.stats {
+  display: inline-flex;
+  flex: none;
+  gap: 4px;
+  font-family: var(--font-mono, monospace);
+  font-size: var(--fs-small);
+}
+.added {
+  color: var(--vcs-added);
+}
+.removed {
+  color: var(--vcs-deleted);
+}
+.sendBar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 6px var(--space-2);
+  border-top: 1px solid var(--border);
+}
+.sendLabel {
+  flex: 1;
+  color: var(--fg-secondary);
+  font-size: var(--fs-small);
 }

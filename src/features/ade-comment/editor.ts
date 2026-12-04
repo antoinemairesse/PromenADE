@@ -10,24 +10,13 @@ import {
   EditorView,
   ViewPlugin,
   WidgetType,
-  showPanel,
   showTooltip,
   type DecorationSet,
-  type Panel,
   type Tooltip,
 } from "@codemirror/view";
 import type { EditorDocContext } from "@/editor/api";
 import { tx } from "@/platform/i18n";
-import {
-  addDraft,
-  deleteDraft,
-  editDraft,
-  moveDrafts,
-  projectDrafts,
-  sendDrafts,
-  updateDraft,
-  useDrafts,
-} from "./drafts";
+import { addDraft, deleteDraft, editDraft, moveDrafts, updateDraft, useDrafts } from "./drafts";
 import type { Draft } from "./model";
 
 /** The lines a comment on `state`'s selection is about: the selected ones, else the caret's. */
@@ -269,37 +258,6 @@ const draftsField = StateField.define<DecorationSet>({
   provide: (f) => EditorView.decorations.from(f),
 });
 
-// ── The bar that sends the comments ──────────────────────────────────────
-
-const setBar = StateEffect.define<boolean>();
-
-function sendBar(): Panel {
-  const dom = document.createElement("div");
-  dom.className = "ade-comment-bar";
-  const label = document.createElement("span");
-  label.className = "ade-comment-bar-label";
-  const send = button(tx("Send to Agent"), "ade-comment-primary", () => void sendDrafts());
-  dom.append(label, send);
-  const render = () => {
-    const { sending } = useDrafts.getState();
-    const drafts = projectDrafts();
-    label.textContent = drafts.length === 1 ? tx("1 comment not sent") : tx`${drafts.length} comments not sent`;
-    send.disabled = sending;
-  };
-  render();
-  const unsubscribe = useDrafts.subscribe(render);
-  return { dom, top: false, destroy: unsubscribe };
-}
-
-const barField = StateField.define<boolean>({
-  create: () => projectDrafts().length > 0,
-  update(on, tr) {
-    for (const e of tr.effects) if (e.is(setBar)) on = e.value;
-    return on;
-  },
-  provide: (f) => showPanel.from(f, (on) => (on ? sendBar : null)),
-});
-
 // ── Keeping the editor and the drafts in step ─────────────────────────────
 
 const draftsOf = (path: string) => useDrafts.getState().drafts.filter((d) => d.path === path);
@@ -308,7 +266,6 @@ function sync(path: string) {
   return ViewPlugin.define((view) => {
     let shown: Draft[] = [];
     let editing: string | null = null;
-    let bar = view.state.field(barField);
     const refresh = () => {
       const state = useDrafts.getState();
       const mine = draftsOf(path);
@@ -318,9 +275,6 @@ function sync(path: string) {
         effects.push(setDrafts.of({ drafts: mine, editing: editingMine }));
       shown = mine;
       editing = editingMine;
-      const wantBar = projectDrafts(state.drafts).length > 0;
-      if (wantBar !== bar) effects.push(setBar.of(wantBar));
-      bar = wantBar;
       if (effects.length) view.dispatch({ effects });
     };
     // Effects cannot be dispatched while the view is being built.
@@ -349,5 +303,5 @@ function sync(path: string) {
 export function commentEditorExtension(ctx: EditorDocContext): Extension {
   if (ctx.virtual) return [];
   const path = ctx.path;
-  return [composerField(path), pointerRelease, draftsField, barField, sync(path)];
+  return [composerField(path), pointerRelease, draftsField, sync(path)];
 }

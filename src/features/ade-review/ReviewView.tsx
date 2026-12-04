@@ -17,6 +17,11 @@ import { chooseTarget } from "./target";
 import { startReview, useReview } from "./store";
 import { setViewed, useViewed } from "./viewed";
 import { annotationsOf, useAnnotations } from "./annotations";
+import { JobProgress } from "@/features/ade-agent/JobProgress";
+import { useJobs } from "@/features/ade-agent/session";
+import { projectDrafts, sendDrafts, useDrafts } from "@/features/ade-comment/drafts";
+import { languageName, useReviewLanguage } from "./aiReview";
+import { useLineStats, type LineStats } from "./stats";
 import { clearPlan, plannedFiles, usePlan, type PlanFile, type PlannedFile, type Risk } from "./plan";
 import styles from "./ReviewView.module.css";
 
@@ -46,6 +51,8 @@ function FileRow({
   file,
   entry,
   notes,
+  comments,
+  stats,
   current,
   viewed,
   root,
@@ -53,6 +60,8 @@ function FileRow({
   file: ReviewFile;
   entry: PlanFile | null;
   notes: number;
+  comments: number;
+  stats: LineStats | undefined;
   current: boolean;
   viewed: boolean;
   root: string;
@@ -76,6 +85,22 @@ function FileRow({
             {name}
           </span>
           {dir && <span className={styles.dir}>{dir}</span>}
+          {comments > 0 && (
+            <span
+              className={styles.comments}
+              aria-label={comments === 1 ? tx("1 comment") : tx`${comments} comments`}
+              data-tooltip={comments === 1 ? tx("1 comment not sent") : tx`${comments} comments not sent`}
+            >
+              <Icon name="review-comment" size={12} />
+              {comments}
+            </span>
+          )}
+          {stats && (stats.added > 0 || stats.removed > 0) && (
+            <span className={styles.stats} aria-label={tx`${stats.added} lines added, ${stats.removed} removed`}>
+              {stats.added > 0 && <span className={styles.added}>+{stats.added}</span>}
+              {stats.removed > 0 && <span className={styles.removed}>−{stats.removed}</span>}
+            </span>
+          )}
           {notes > 0 && (
             <span className={styles.notes} aria-label={tx`${notes} notes`}>
               {notes}
@@ -108,6 +133,13 @@ export function ReviewView() {
   const current = useEditorRegistry((s) => s.active?.ctx.path ?? null);
   const plan = usePlan((s) => s.plan);
   const notes = useAnnotations((s) => s.items);
+  const drafts = useDrafts((s) => s.drafts);
+  const sending = useDrafts((s) => s.sending);
+  const unsent = projectDrafts(drafts);
+  const lineStats = useLineStats((s) => s.stats);
+  const reviewing = useJobs((s) => !!s.jobs.review);
+  const commenting = useJobs((s) => !!s.jobs.comments);
+  const language = useReviewLanguage((s) => s.language);
   const [showTrivial, setShowTrivial] = useState(false);
   const planned = plannedFiles(files, plan);
   const trivial = planned.filter((p) => p.entry?.risk === "trivial");
@@ -117,6 +149,8 @@ export function ReviewView() {
       file={p.file}
       entry={p.entry}
       notes={annotationsOf(p.file.path, notes).length}
+      comments={drafts.filter((d) => samePath(d.path, p.file.path)).length}
+      stats={lineStats[p.file.path]}
       root={root!}
       viewed={!!marks && p.file.rel in marks}
       current={current !== null && samePath(p.file.path, current)}
@@ -162,11 +196,30 @@ export function ReviewView() {
         <EmptyState title={tx("No changes against the target branch")} />
       ) : (
         <div className={styles.body}>
-          {!plan && status === "ready" && (
-            <button type="button" className={styles.askAi} onClick={() => void executeAction("promenade.review.ai")}>
-              <Icon name="toolwindow-agents" size={14} />
-              {tx("Review with AI")}
-            </button>
+          {reviewing ? (
+            <JobProgress kind="review" label={tx("Reviewing the changes")} />
+          ) : (
+            !plan &&
+            status === "ready" && (
+              <div className={styles.askRow}>
+                <button
+                  type="button"
+                  className={styles.askAi}
+                  onClick={() => void executeAction("promenade.review.ai")}
+                >
+                  <Icon name="toolwindow-agents" size={14} />
+                  {tx("Review with AI")}
+                </button>
+                <button
+                  type="button"
+                  className={styles.language}
+                  onClick={() => void executeAction("promenade.review.language")}
+                  data-tooltip={tx("Review Language")}
+                >
+                  {tx`Review in ${languageName(language)}`}
+                </button>
+              </div>
+            )
           )}
           {plan && (
             <section className={styles.plan} aria-label={tx("AI review")}>
@@ -198,6 +251,17 @@ export function ReviewView() {
               )}
             </>
           )}
+        </div>
+      )}
+      {commenting && <JobProgress kind="comments" label={tx("Addressing the comments")} />}
+      {unsent.length > 0 && (
+        <div className={styles.sendBar}>
+          <span className={styles.sendLabel}>
+            {unsent.length === 1 ? tx("1 comment not sent") : tx`${unsent.length} comments not sent`}
+          </span>
+          <Button variant="primary" disabled={sending} onClick={() => void sendDrafts()}>
+            {tx("Send to Agent")}
+          </Button>
         </div>
       )}
     </div>

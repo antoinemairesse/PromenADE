@@ -12,6 +12,9 @@ import type { ProjectInfo } from "@/platform/ipc";
 import { ReviewView } from "./ReviewView";
 import { resetReview, useReview } from "./store";
 import { resetViewed, useViewed } from "./viewed";
+import { useLineStats } from "./stats";
+import { useReviewLanguage } from "./aiReview";
+import { addDraft, resetDrafts, useDrafts } from "@/features/ade-comment/drafts";
 
 const project = (isGit: boolean) =>
   useProject.setState({ project: { root: "/repo", name: "repo", isGit, trusted: true } as unknown as ProjectInfo });
@@ -25,6 +28,8 @@ afterEach(() => {
   cleanup();
   vi.clearAllMocks();
   useProject.setState({ project: null });
+  useLineStats.setState({ base: null, stats: {} });
+  resetDrafts();
 });
 
 describe("ReviewView", () => {
@@ -82,5 +87,28 @@ describe("ReviewView", () => {
     expect(screen.getByText("1/2 viewed")).toBeInTheDocument();
     expect(screen.getByRole("checkbox", { name: "Viewed: a.ts" })).toBeChecked();
     expect(screen.getByRole("checkbox", { name: "Viewed: b.ts" })).not.toBeChecked();
+  });
+
+  it("shows each file's changed lines and unsent comments, and sends the comments from here", () => {
+    useReview.setState({
+      active: true,
+      status: "ready",
+      root: "/repo",
+      target: "origin/main",
+      base: "b",
+      files: [{ path: "/repo/src/a.ts", rel: "src/a.ts", kind: "modified", oldRel: null }],
+    });
+    useLineStats.setState({ base: "b", stats: { "/repo/src/a.ts": { added: 12, removed: 3 } } });
+    addDraft({ path: "/repo/src/a.ts", from: 1, to: 1, code: "x", text: "why?" });
+    addDraft({ path: "/repo/src/a.ts", from: 2, to: 2, code: "y", text: "rename" });
+    useReviewLanguage.setState({ language: "French" });
+    render(<ReviewView />);
+    expect(screen.getByText("+12")).toBeInTheDocument();
+    expect(screen.getByText("−3")).toBeInTheDocument();
+    expect(screen.getByLabelText("2 comments")).toHaveTextContent("2");
+    expect(screen.getByText("Review in French")).toBeInTheDocument();
+    expect(screen.getByText("2 comments not sent")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Send to Agent" })).toBeEnabled();
+    useDrafts.setState({ sending: true });
   });
 });

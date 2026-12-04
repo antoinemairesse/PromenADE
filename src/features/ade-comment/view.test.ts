@@ -30,13 +30,14 @@ afterEach(() => {
 const cards = () => [...view.dom.querySelectorAll(".ade-comment-card")];
 
 describe("comments in the editor", () => {
-  it("shows a comment under its code with the bar to send it, and deletes it", async () => {
+  it("shows a comment under its code, and deletes it", async () => {
     addDraft({ path: PATH, from: 2, to: 2, code: "two", text: "rename" });
     addDraft({ path: "/repo/other.ts", from: 1, to: 1, code: "x", text: "elsewhere" });
     addDraft({ path: "/another-project/x.ts", from: 1, to: 1, code: "x", text: "not counted" });
     await flush();
     expect(cards().map((c) => c.querySelector(".ade-comment-text")?.textContent)).toEqual(["rename"]);
-    expect(view.dom.querySelector(".ade-comment-bar")?.textContent).toContain("2 comments not sent");
+    // The comments are sent from the Review window, not from under the editor.
+    expect(view.dom.querySelector(".cm-panels")).toBeNull();
 
     const del = [...cards()[0]!.querySelectorAll("button")].find((b) => b.textContent === "Delete")!;
     del.click();
