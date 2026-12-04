@@ -5739,5 +5739,9 @@
   "No agent session to send the comments to": "No agent session to send the comments to",
   "Start a session in the Agents window, then send them again.": "Start a session in the Agents window, then send them again.",
   "Send the Comments to Which Session?": "Send the Comments to Which Session?",
-  "Writes a comment on the selected code, to send to an agent session.": "Writes a comment on the selected code, to send to an agent session."
+  "Writes a comment on the selected code, to send to an agent session.": "Writes a comment on the selected code, to send to an agent session.",
+  "Viewed: {rel}": "Viewed: {rel}",
+  "Marks the file in the editor viewed in the review, or not viewed again; it stays viewed until a new commit changes it.": "Marks the file in the editor viewed in the review, or not viewed again; it stays viewed until a new commit changes it.",
+  "{viewedCount}/{length} viewed": "{viewedCount}/{length} viewed",
+  "Mark File as Viewed": "Mark File as Viewed"
 }

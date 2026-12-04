@@ -29,8 +29,31 @@
   list-style: none;
   overflow-y: auto;
 }
+.item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding-inline-end: var(--space-1);
+}
+.item[data-viewed] .name,
+.item[data-viewed] .dir {
+  opacity: 0.55;
+}
+.viewed {
+  flex: none;
+}
+.progress {
+  flex: none;
+  color: var(--fg-secondary);
+  font-size: var(--fs-small);
+  font-variant-numeric: tabular-nums;
+}
+.progress[data-done] {
+  color: var(--vcs-added);
+}
 .row {
-  width: 100%;
+  flex: 1;
+  min-width: 0;
   height: var(--h-row);
   display: flex;
   align-items: center;

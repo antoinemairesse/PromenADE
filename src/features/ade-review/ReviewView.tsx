@@ -1,17 +1,18 @@
 /**
  * The Review tool window: the files that changed against the target branch, as the Changes
  * tab of a GitLab merge request lists them. Choosing one opens it in the editor, where its
- * changes are marked.
+ * changes are marked. Each file can be marked viewed, as in GitLab.
  */
 import type { ChangeKind } from "@/bindings";
 import { useEditorRegistry } from "@/editor/api";
 import { tx } from "@/platform/i18n";
 import { useProject } from "@/platform/project";
-import { Button, EmptyState, Icon, IconButton, Spinner, T, fileIconName } from "@/ui";
+import { Button, Checkbox, EmptyState, Icon, IconButton, Spinner, T, fileIconName } from "@/ui";
 import { editorService } from "@/workbench/contributions";
 import { samePath, type ReviewFile } from "./model";
 import { chooseTarget } from "./target";
 import { startReview, useReview } from "./store";
+import { setViewed, useViewed } from "./viewed";
 import styles from "./ReviewView.module.css";
 
 const KIND_COLOR: Record<ChangeKind, string> = {
@@ -29,12 +30,22 @@ export function openReviewFile(file: ReviewFile): void {
   void editorService().openFile(file.path);
 }
 
-function FileRow({ file, current }: { file: ReviewFile; current: boolean }) {
+function FileRow({
+  file,
+  current,
+  viewed,
+  root,
+}: {
+  file: ReviewFile;
+  current: boolean;
+  viewed: boolean;
+  root: string;
+}) {
   const slash = file.rel.lastIndexOf("/");
   const name = file.rel.slice(slash + 1);
   const dir = slash < 0 ? "" : file.rel.slice(0, slash);
   return (
-    <li>
+    <li className={styles.item} data-viewed={viewed || undefined}>
       <button
         type="button"
         className={styles.row}
@@ -49,13 +60,21 @@ function FileRow({ file, current }: { file: ReviewFile; current: boolean }) {
         </span>
         {dir && <span className={styles.dir}>{dir}</span>}
       </button>
+      <Checkbox
+        className={styles.viewed}
+        checked={viewed}
+        onChange={(on) => void setViewed(root, file, on)}
+        aria-label={tx`Viewed: ${file.rel}`}
+      />
     </li>
   );
 }
 
 export function ReviewView() {
   const project = useProject((s) => s.project);
-  const { active, status, target, files, error } = useReview();
+  const { active, status, target, files, error, root } = useReview();
+  const marks = useViewed((s) => (s.root === root ? s.marks : null));
+  const viewedCount = marks ? files.filter((f) => f.rel in marks).length : 0;
   const current = useEditorRegistry((s) => s.active?.ctx.path ?? null);
 
   if (!project?.isGit) return <EmptyState title={tx("No Git repository in this project")} />;
@@ -75,6 +94,11 @@ export function ReviewView() {
         <span className={styles.summary}>
           {target ? tx`${files.length} files changed against ${target}` : tx("Looking for the target branch…")}
         </span>
+        {files.length > 0 && (
+          <span className={styles.progress} data-done={viewedCount === files.length || undefined}>
+            {tx`${viewedCount}/${files.length} viewed`}
+          </span>
+        )}
         {status === "loading" && <Spinner size={14} />}
         <IconButton icon="refresh" action="promenade.review.refresh" />
         <IconButton icon="branch" action="promenade.review.setTarget" />
@@ -92,7 +116,13 @@ export function ReviewView() {
       ) : (
         <ul className={styles.list} aria-label={tx("Changed files")}>
           {files.map((f) => (
-            <FileRow key={f.rel} file={f} current={current !== null && samePath(f.path, current)} />
+            <FileRow
+              key={f.rel}
+              file={f}
+              root={root!}
+              viewed={!!marks && f.rel in marks}
+              current={current !== null && samePath(f.path, current)}
+            />
           ))}
         </ul>
       )}

@@ -6,6 +6,7 @@
 import { create } from "zustand";
 import { call, commands } from "@/platform/ipc";
 import { useProject } from "@/platform/project";
+import { refreshViewed } from "./viewed";
 import { joinPath, reviewFiles, samePath, TARGET_CANDIDATES, type ReviewFile } from "./model";
 
 export interface ReviewState {
@@ -115,13 +116,9 @@ async function loadOnce(): Promise<void> {
       call(commands.vcsStatus()).catch(() => []),
     ]);
     baseTexts.clear();
-    useReview.setState({
-      status: "ready",
-      target: resolved.target,
-      base: resolved.base,
-      files: reviewFiles(root, changed, status),
-      error: null,
-    });
+    const files = reviewFiles(root, changed, status);
+    await refreshViewed(root, files);
+    useReview.setState({ status: "ready", target: resolved.target, base: resolved.base, files, error: null });
   } catch (e) {
     useReview.setState({ status: "error", error: e instanceof Error ? e.message : String(e) });
   }

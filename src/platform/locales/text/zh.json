@@ -12639,5 +12639,8 @@
   "No agent session to send the comments to": "没有可发送评论的代理会话",
   "Start a session in the Agents window, then send them again.": "在代理窗口中启动会话，然后再次发送。",
   "Send the Comments to Which Session?": "将评论发送到哪个会话？",
-  "Writes a comment on the selected code, to send to an agent session.": "为所选代码撰写评论，以发送给代理会话。"
+  "Writes a comment on the selected code, to send to an agent session.": "为所选代码撰写评论，以发送给代理会话。",
+  "Viewed: {rel}": "已查看：{rel}",
+  "Marks the file in the editor viewed in the review, or not viewed again; it stays viewed until a new commit changes it.": "在审查中将编辑器中的文件标记为已查看，或取消标记；在新提交更改它之前保持已查看。",
+  "{viewedCount}/{length} viewed": "已查看 {viewedCount}/{length}"
 }

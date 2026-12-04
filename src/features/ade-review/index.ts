@@ -12,7 +12,8 @@ import { registerToolWindow, toolWindowService } from "@/workbench/contributions
 import { reviewEditorExtension } from "./editor";
 import { adjacentFile } from "./model";
 import { openReviewFile, ReviewView } from "./ReviewView";
-import { loadReview, startReview, stopReview, useReview } from "./store";
+import { loadReview, reviewFileAt, startReview, stopReview, useReview } from "./store";
+import { isViewed, setViewed } from "./viewed";
 import { chooseTarget } from "./target";
 
 export const REVIEW_TOOL_WINDOW = "review";
@@ -28,6 +29,11 @@ function step(direction: 1 | -1) {
   );
   if (file) openReviewFile(file);
 }
+
+const activeReviewFile = () => {
+  const path = activeEditor()?.ctx.path;
+  return path ? reviewFileAt(path) : null;
+};
 
 /** Reloads the running review when the repository or the project changes. */
 function followRepository(): () => void {
@@ -111,6 +117,21 @@ export function activate(): () => void {
         category: "Review",
         when: "projectOpen",
         run: () => step(-1),
+      },
+      {
+        id: "promenade.review.toggleViewed",
+        title: "Mark File as Viewed",
+        description:
+          "Marks the file in the editor viewed in the review, or not viewed again; it stays viewed until a new commit changes it.",
+        category: "Review",
+        when: "projectOpen",
+        keywords: ["viewed", "seen", "reviewed", "done"],
+        enabled: () => activeReviewFile() !== null,
+        run: async () => {
+          const file = activeReviewFile();
+          const { root } = useReview.getState();
+          if (file && root) await setViewed(root, file, !isViewed(file.rel));
+        },
       },
     ]),
   ];

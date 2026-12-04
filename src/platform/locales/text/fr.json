@@ -5996,5 +5996,8 @@
   "No agent session to send the comments to": "Aucune session d'agent à qui envoyer les commentaires",
   "Start a session in the Agents window, then send them again.": "Lancez une session dans la fenêtre Agents, puis renvoyez-les.",
   "Send the Comments to Which Session?": "Envoyer les commentaires à quelle session ?",
-  "Writes a comment on the selected code, to send to an agent session.": "Écrit un commentaire sur le code sélectionné, à envoyer à une session d'agent."
+  "Writes a comment on the selected code, to send to an agent session.": "Écrit un commentaire sur le code sélectionné, à envoyer à une session d'agent.",
+  "Viewed: {rel}": "Vu : {rel}",
+  "Marks the file in the editor viewed in the review, or not viewed again; it stays viewed until a new commit changes it.": "Marque le fichier de l'éditeur comme vu dans la review, ou non vu ; il reste vu jusqu'à ce qu'un nouveau commit le modifie.",
+  "{viewedCount}/{length} viewed": "{viewedCount}/{length} vus"
 }

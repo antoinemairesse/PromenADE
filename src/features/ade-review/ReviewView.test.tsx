@@ -11,12 +11,14 @@ import { useProject } from "@/platform/project";
 import type { ProjectInfo } from "@/platform/ipc";
 import { ReviewView } from "./ReviewView";
 import { resetReview, useReview } from "./store";
+import { resetViewed, useViewed } from "./viewed";
 
 const project = (isGit: boolean) =>
   useProject.setState({ project: { root: "/repo", name: "repo", isGit, trusted: true } as unknown as ProjectInfo });
 
 beforeEach(() => {
   resetReview();
+  resetViewed();
   project(true);
 });
 afterEach(() => {
@@ -61,5 +63,24 @@ describe("ReviewView", () => {
     render(<ReviewView />);
     expect(screen.getByText("No target branch found")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Choose Target Branch…" })).toBeInTheDocument();
+  });
+
+  it("shows which files are viewed and how many", () => {
+    useReview.setState({
+      active: true,
+      status: "ready",
+      root: "/repo",
+      target: "origin/main",
+      base: "b",
+      files: [
+        { path: "/repo/a.ts", rel: "a.ts", kind: "modified", oldRel: null },
+        { path: "/repo/b.ts", rel: "b.ts", kind: "modified", oldRel: null },
+      ],
+    });
+    useViewed.setState({ root: "/repo", marks: { "a.ts": "h" } });
+    render(<ReviewView />);
+    expect(screen.getByText("1/2 viewed")).toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: "Viewed: a.ts" })).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "Viewed: b.ts" })).not.toBeChecked();
   });
 });
