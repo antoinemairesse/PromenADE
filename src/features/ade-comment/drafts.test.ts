@@ -1,0 +1,90 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const mocks = vi.hoisted(() => ({ agentPrompt: vi.fn(), notify: vi.fn() }));
+vi.mock("@/workbench/notificationStore", () => ({ notify: mocks.notify }));
+vi.mock("@/platform/ipc", async (original) => {
+  const real = await original<typeof import("@/platform/ipc")>();
+  return { ...real, commands: { ...real.commands, agentPrompt: mocks.agentPrompt } };
+});
+
+import type { AgentTask } from "@/bindings";
+import { useAgents } from "@/features/agents/store";
+import {
+  addDraft,
+  deleteDraft,
+  editDraft,
+  moveDrafts,
+  resetDrafts,
+  sendDrafts,
+  updateDraft,
+  useDrafts,
+} from "./drafts";
+
+const task = (id: string, cwd: string) => ({ id, title: id, status: "ready", cwd, updatedMs: 1 }) as AgentTask;
+const draft = (path: string, from: number, text: string) => ({ path, from, to: from, code: `line ${from}`, text });
+
+beforeEach(() => {
+  resetDrafts();
+  useAgents.setState({
+    tasks: new Map([
+      ["root", task("root", "/repo")],
+      ["wt", task("wt", "/repo/.wt/feat")],
+    ]),
+  });
+  mocks.agentPrompt.mockResolvedValue({ status: "ok", data: null });
+});
+afterEach(() => {
+  vi.clearAllMocks();
+  useAgents.setState({ tasks: new Map() });
+});
+
+describe("drafts", () => {
+  it("adds, edits, moves and deletes comments, and keeps them across restarts", () => {
+    const a = addDraft(draft("/repo/a.ts", 3, "first"));
+    editDraft(a.id);
+    updateDraft(a.id, "changed");
+    expect(useDrafts.getState()).toMatchObject({ editing: null, drafts: [{ id: a.id, text: "changed" }] });
+
+    moveDrafts(new Map([[a.id, [5, 6] as const]]));
+    expect(useDrafts.getState().drafts[0]).toMatchObject({ from: 5, to: 6 });
+    expect(JSON.parse(localStorage.getItem("promenade.comments")!)).toEqual(useDrafts.getState().drafts);
+
+    deleteDraft(a.id);
+    expect(useDrafts.getState().drafts).toEqual([]);
+  });
+});
+
+describe("sendDrafts", () => {
+  it("sends all comments in one message per session, then forgets them", async () => {
+    addDraft(draft("/repo/a.ts", 3, "one"));
+    addDraft(draft("/repo/.wt/feat/b.ts", 1, "two"));
+    addDraft(draft("/repo/a.ts", 1, "three"));
+    expect(await sendDrafts()).toBe(3);
+    expect(mocks.agentPrompt).toHaveBeenCalledTimes(2);
+    const [rootCall, wtCall] = mocks.agentPrompt.mock.calls;
+    expect(rootCall![0]).toBe("root");
+    expect(rootCall![1].text).toMatch(
+      /^Review comments \(2\)[\s\S]*## 1\. .*`a\.ts` line 1:[\s\S]*three[\s\S]*## 2\. .*line 3:[\s\S]*one$/,
+    );
+    expect(rootCall![2]).toBe(false);
+    expect(wtCall![0]).toBe("wt");
+    expect(wtCall![1].text).toBe("Review comment on `b.ts` line 1:\n\n```\nline 1\n```\n\ntwo");
+    expect(useDrafts.getState().drafts).toEqual([]);
+  });
+
+  it("keeps the comments that could not be sent", async () => {
+    addDraft(draft("/repo/a.ts", 1, "sent"));
+    addDraft(draft("/repo/.wt/feat/b.ts", 1, "failed"));
+    addDraft(draft("/elsewhere/c.ts", 1, "no session"));
+    mocks.agentPrompt.mockImplementation((id: string) =>
+      Promise.resolve(
+        id === "wt" ? { status: "error", error: { kind: "io", message: "down" } } : { status: "ok", data: null },
+      ),
+    );
+    expect(await sendDrafts()).toBe(1);
+    expect(useDrafts.getState().drafts.map((d) => d.text)).toEqual(["failed", "no session"]);
+    expect(useDrafts.getState().sending).toBe(false);
+    expect(mocks.notify).toHaveBeenCalledWith(expect.objectContaining({ level: "error" }));
+    expect(mocks.notify).toHaveBeenCalledWith(expect.objectContaining({ title: "Some comments were kept" }));
+  });
+});

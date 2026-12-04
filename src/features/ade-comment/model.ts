@@ -64,3 +64,26 @@ export function commentMessage(target: CommentTarget, comment: string): string {
   const fence = code.includes("```") ? "````" : "```";
   return [`Review comment on \`${target.rel}\` ${where}:`, "", fence, code, fence, "", comment.trim()].join("\n");
 }
+
+/** A comment written on code, kept until it is sent to the agent. */
+export interface Draft {
+  id: string;
+  /** Absolute path of the file. */
+  path: string;
+  /** 1-based first and last commented lines, kept in step with edits of the file. */
+  from: number;
+  to: number;
+  /** The commented code, as it was when the comment was written. */
+  code: string;
+  text: string;
+}
+
+/** One message holding every comment for a session, in file and line order. */
+export function draftsMessage(drafts: ReadonlyArray<CommentTarget & { text: string }>): string {
+  if (drafts.length === 1) return commentMessage(drafts[0]!, drafts[0]!.text);
+  const sorted = [...drafts].sort((a, b) => a.rel.localeCompare(b.rel) || a.from - b.from);
+  return [
+    `Review comments (${sorted.length}). Address each one:`,
+    ...sorted.map((d, i) => `## ${i + 1}. ${commentMessage(d, d.text)}`),
+  ].join("\n\n");
+}

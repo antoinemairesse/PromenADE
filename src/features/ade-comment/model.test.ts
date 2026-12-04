@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { commentMessage, relativeTo, sessionFor } from "./model";
+import { commentMessage, draftsMessage, relativeTo, sessionFor } from "./model";
 
 type Task = Parameters<typeof sessionFor>[0] extends Iterable<infer T> ? T : never;
 const task = (id: string, cwd: string, updatedMs: number, status: Task["status"] = "ready"): Task => ({
@@ -50,5 +50,16 @@ describe("commentMessage", () => {
     const message = commentMessage({ rel: "a", from: 1, to: 50, code: long }, "c");
     expect(message).toContain("l39\n… (10 more lines)");
     expect(message).not.toContain("l40");
+  });
+});
+
+describe("draftsMessage", () => {
+  it("sends a single comment as is, and numbers several in file and line order", () => {
+    const one = { rel: "a.ts", from: 1, to: 1, code: "x", text: "fix" };
+    expect(draftsMessage([one])).toBe(commentMessage(one, "fix"));
+    const message = draftsMessage([{ ...one, from: 9, text: "second" }, { ...one, rel: "0.ts", text: "first" }, one]);
+    expect(message.startsWith("Review comments (3). Address each one:\n\n## 1. Review comment on `0.ts`")).toBe(true);
+    expect(message.indexOf("first")).toBeLessThan(message.indexOf("fix"));
+    expect(message.indexOf("fix")).toBeLessThan(message.indexOf("second"));
   });
 });
