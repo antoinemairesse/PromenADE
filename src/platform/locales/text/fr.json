@@ -5987,13 +5987,14 @@
   "Comment sent to {title}": "Commentaire envoyé à {title}",
   "{length} comments sent to {title}": "{length} commentaires envoyés à {title}",
   "The comments could not be sent to {title}": "Impossible d'envoyer les commentaires à {title}",
-  "Some comments were kept": "Certains commentaires ont été conservés",
-  "No agent session works on their files. Start an agent task in their folder to send them.": "Aucune session d'agent ne travaille sur leurs fichiers. Lancez une tâche d'agent dans leur dossier pour les envoyer.",
   "Add Comment": "Ajouter le commentaire",
   "1 comment not sent": "1 commentaire non envoyé",
   "{length} comments not sent": "{length} commentaires non envoyés",
   "Ctrl+Enter to save": "Ctrl+Entrée pour enregistrer",
-  "Writes a comment on the selected code, to send to the agent session working on this file.": "Écrit un commentaire sur le code sélectionné, à envoyer à la session d'agent qui travaille sur ce fichier.",
   "Send Comments to Agent": "Envoyer les commentaires à l'agent",
-  "Sends every comment not sent yet to the agent sessions working on their files.": "Envoie tous les commentaires non encore envoyés aux sessions d'agent qui travaillent sur leurs fichiers."
+  "Sends every comment not sent yet to the agent sessions working on their files.": "Envoie tous les commentaires non encore envoyés aux sessions d'agent qui travaillent sur leurs fichiers.",
+  "No agent session to send the comments to": "Aucune session d'agent à qui envoyer les commentaires",
+  "Start a session in the Agents window, then send them again.": "Lancez une session dans la fenêtre Agents, puis renvoyez-les.",
+  "Send the Comments to Which Session?": "Envoyer les commentaires à quelle session ?",
+  "Writes a comment on the selected code, to send to an agent session.": "Écrit un commentaire sur le code sélectionné, à envoyer à une session d'agent."
 }

@@ -17,10 +17,9 @@ import {
   type Tooltip,
 } from "@codemirror/view";
 import type { EditorDocContext } from "@/editor/api";
-import { useAgents } from "@/features/agents/store";
 import { tx } from "@/platform/i18n";
 import { addDraft, deleteDraft, editDraft, moveDrafts, sendDrafts, updateDraft, useDrafts } from "./drafts";
-import { sessionFor, type Draft } from "./model";
+import type { Draft } from "./model";
 
 /** The lines a comment on `state`'s selection is about: the selected ones, else the caret's. */
 export function selectedLines(state: EditorState): { from: number; to: number; code: string } {
@@ -101,13 +100,13 @@ type ComposerMode = "button" | "form" | null;
 /** Shows the composer (`button` only when code is selected), or hides it until the selection changes. */
 const setComposer = StateEffect.define<ComposerMode>();
 
-function composerField(path: string, enabled: () => boolean) {
+function composerField(path: string) {
   const tooltip = (state: EditorState, mode: ComposerMode): Tooltip | null => {
-    if (!mode || !enabled()) return null;
+    if (!mode) return null;
     const sel = state.selection.main;
     if (mode === "button" && sel.empty) return null;
     return {
-      pos: state.doc.lineAt(sel.from).from,
+      pos: sel.from,
       above: true,
       strictSide: false,
       arrow: false,
@@ -340,6 +339,5 @@ function sync(path: string) {
 export function commentEditorExtension(ctx: EditorDocContext): Extension {
   if (ctx.virtual) return [];
   const path = ctx.path;
-  const enabled = () => sessionFor(useAgents.getState().tasks.values(), path) !== null;
-  return [composerField(path, enabled), pointerRelease, draftsField, barField, sync(path)];
+  return [composerField(path), pointerRelease, draftsField, barField, sync(path)];
 }

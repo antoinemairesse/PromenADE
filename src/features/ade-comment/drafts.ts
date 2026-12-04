@@ -6,6 +6,7 @@ import { create } from "zustand";
 import { useAgents } from "@/features/agents/store";
 import { tx } from "@/platform/i18n";
 import { call, commands } from "@/platform/ipc";
+import { pickItems } from "@/workbench/inputDialogs";
 import { notify } from "@/workbench/notificationStore";
 import { draftsMessage, relativeTo, sessionFor, type Draft } from "./model";
 
@@ -86,14 +87,44 @@ export function draftsBySession(drafts: readonly Draft[] = useDrafts.getState().
   return groups;
 }
 
-/** Sends every comment to its session, one message each, and keeps those that could not go. */
+/** The open sessions, the most recently active first. */
+const openSessions = () =>
+  [...useAgents.getState().tasks.values()]
+    .filter((t) => t.status !== "archived")
+    .sort((a, b) => (b.updatedMs ?? 0) - (a.updatedMs ?? 0));
+
+/**
+ * Sends every comment to its session, one message each, and keeps those that could not go.
+ * Comments on files no session works on go to a session the user picks.
+ */
 export async function sendDrafts(): Promise<number> {
   const { drafts, sending } = useDrafts.getState();
   if (sending || !drafts.length) return 0;
+  const groups = draftsBySession(drafts);
+  const orphans = groups.get(null);
+  if (orphans) {
+    groups.delete(null);
+    const sessions = openSessions();
+    if (!sessions.length) {
+      notify({
+        level: "info",
+        title: tx("No agent session to send the comments to"),
+        body: tx("Start a session in the Agents window, then send them again."),
+      });
+    } else {
+      const [chosen] =
+        (await pickItems({
+          title: tx("Send the Comments to Which Session?"),
+          items: sessions.map((t) => ({ key: t.id, label: t.title, description: t.cwd })),
+          multiple: false,
+        })) ?? [];
+      if (chosen) groups.set(chosen, [...(groups.get(chosen) ?? []), ...orphans]);
+    }
+  }
   useDrafts.setState({ sending: true, editing: null });
   const sent = new Set<string>();
   try {
-    for (const [taskId, group] of draftsBySession(drafts)) {
+    for (const [taskId, group] of groups) {
       const task = taskId ? useAgents.getState().tasks.get(taskId) : undefined;
       if (!task) continue;
       const text = draftsMessage(group.map((d) => ({ ...d, rel: relativeTo(task.cwd, d.path) ?? d.path })));
@@ -118,12 +149,5 @@ export async function sendDrafts(): Promise<number> {
   } finally {
     useDrafts.setState((s) => ({ drafts: s.drafts.filter((d) => !sent.has(d.id)), sending: false }));
   }
-  const left = useDrafts.getState().drafts.filter((d) => !sent.has(d.id));
-  if (left.length && draftsBySession(left).has(null))
-    notify({
-      level: "info",
-      title: tx("Some comments were kept"),
-      body: tx("No agent session works on their files. Start an agent task in their folder to send them."),
-    });
   return sent.size;
 }

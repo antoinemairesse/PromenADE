@@ -5,21 +5,18 @@
  */
 import "./comments.css";
 import { activeEditor, registerEditorContribution } from "@/editor/api";
-import { useAgents } from "@/features/agents/store";
 import { registerActions } from "@/platform/actions";
 import { isVirtualUri } from "@/platform/virtualDocs";
 import { registerMenuGroup } from "@/workbench/contributions";
 import { useDrafts, sendDrafts } from "./drafts";
 import { commentEditorExtension, openComposer } from "./editor";
-import { sessionFor } from "./model";
 
 export const COMMENT_ACTION = "promenade.commentForAgent";
 
-/** Whether an agent session works on the active editor's file. */
+/** Whether the active editor shows a file that can be commented. */
 function canComment(): boolean {
   const handle = activeEditor();
-  if (!handle || isVirtualUri(handle.ctx.path)) return false;
-  return sessionFor(useAgents.getState().tasks.values(), handle.ctx.path) !== null;
+  return !!handle && !isVirtualUri(handle.ctx.path);
 }
 
 export function activate(): () => void {
@@ -29,7 +26,7 @@ export function activate(): () => void {
       {
         id: COMMENT_ACTION,
         title: "Comment for Agent…",
-        description: "Writes a comment on the selected code, to send to the agent session working on this file.",
+        description: "Writes a comment on the selected code, to send to an agent session.",
         category: "Agents",
         icon: "toolwindow-agents",
         when: "projectOpen",

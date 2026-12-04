@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const mocks = vi.hoisted(() => ({ agentPrompt: vi.fn(), notify: vi.fn() }));
+const mocks = vi.hoisted(() => ({ agentPrompt: vi.fn(), notify: vi.fn(), pick: vi.fn() }));
 vi.mock("@/workbench/notificationStore", () => ({ notify: mocks.notify }));
+vi.mock("@/workbench/inputDialogs", () => ({ pickItems: mocks.pick }));
 vi.mock("@/platform/ipc", async (original) => {
   const real = await original<typeof import("@/platform/ipc")>();
   return { ...real, commands: { ...real.commands, agentPrompt: mocks.agentPrompt } };
@@ -75,16 +76,42 @@ describe("sendDrafts", () => {
   it("keeps the comments that could not be sent", async () => {
     addDraft(draft("/repo/a.ts", 1, "sent"));
     addDraft(draft("/repo/.wt/feat/b.ts", 1, "failed"));
-    addDraft(draft("/elsewhere/c.ts", 1, "no session"));
     mocks.agentPrompt.mockImplementation((id: string) =>
       Promise.resolve(
         id === "wt" ? { status: "error", error: { kind: "io", message: "down" } } : { status: "ok", data: null },
       ),
     );
     expect(await sendDrafts()).toBe(1);
-    expect(useDrafts.getState().drafts.map((d) => d.text)).toEqual(["failed", "no session"]);
+    expect(useDrafts.getState().drafts.map((d) => d.text)).toEqual(["failed"]);
     expect(useDrafts.getState().sending).toBe(false);
     expect(mocks.notify).toHaveBeenCalledWith(expect.objectContaining({ level: "error" }));
-    expect(mocks.notify).toHaveBeenCalledWith(expect.objectContaining({ title: "Some comments were kept" }));
+  });
+
+  it("asks which session gets the comments on files no session works on", async () => {
+    addDraft(draft("/repo/a.ts", 1, "root file"));
+    addDraft(draft("/elsewhere/c.ts", 2, "orphan"));
+    mocks.pick.mockResolvedValue(["root"]);
+    expect(await sendDrafts()).toBe(2);
+    expect(mocks.pick).toHaveBeenCalledWith(
+      expect.objectContaining({
+        items: [expect.objectContaining({ key: "root" }), expect.objectContaining({ key: "wt" })],
+      }),
+    );
+    expect(mocks.agentPrompt).toHaveBeenCalledTimes(1);
+    expect(mocks.agentPrompt.mock.calls[0]![1].text).toContain("`/elsewhere/c.ts` line 2:");
+  });
+
+  it("keeps those comments when no session is picked, or none is open", async () => {
+    addDraft(draft("/elsewhere/c.ts", 1, "orphan"));
+    mocks.pick.mockResolvedValue(null);
+    expect(await sendDrafts()).toBe(0);
+
+    useAgents.setState({ tasks: new Map() });
+    expect(await sendDrafts()).toBe(0);
+    expect(mocks.notify).toHaveBeenCalledWith(
+      expect.objectContaining({ title: "No agent session to send the comments to" }),
+    );
+    expect(mocks.agentPrompt).not.toHaveBeenCalled();
+    expect(useDrafts.getState().drafts).toHaveLength(1);
   });
 });

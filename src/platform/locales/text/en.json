@@ -5728,15 +5728,16 @@
   "Comment sent to {title}": "Comment sent to {title}",
   "{length} comments sent to {title}": "{length} comments sent to {title}",
   "The comments could not be sent to {title}": "The comments could not be sent to {title}",
-  "Some comments were kept": "Some comments were kept",
-  "No agent session works on their files. Start an agent task in their folder to send them.": "No agent session works on their files. Start an agent task in their folder to send them.",
   "Add Comment": "Add Comment",
   "1 comment not sent": "1 comment not sent",
   "{length} comments not sent": "{length} comments not sent",
   "Ctrl+Enter to save": "Ctrl+Enter to save",
-  "Writes a comment on the selected code, to send to the agent session working on this file.": "Writes a comment on the selected code, to send to the agent session working on this file.",
   "Send Comments to Agent": "Send Comments to Agent",
   "Sends every comment not sent yet to the agent sessions working on their files.": "Sends every comment not sent yet to the agent sessions working on their files.",
   "Send to Agent": "Send to Agent",
-  "Comment": "Comment"
+  "Comment": "Comment",
+  "No agent session to send the comments to": "No agent session to send the comments to",
+  "Start a session in the Agents window, then send them again.": "Start a session in the Agents window, then send them again.",
+  "Send the Comments to Which Session?": "Send the Comments to Which Session?",
+  "Writes a comment on the selected code, to send to an agent session.": "Writes a comment on the selected code, to send to an agent session."
 }
