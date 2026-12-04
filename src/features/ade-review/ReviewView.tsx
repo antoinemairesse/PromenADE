@@ -7,6 +7,7 @@
 import type { ChangeKind } from "@/bindings";
 import { useState } from "react";
 import { useEditorRegistry } from "@/editor/api";
+import { executeAction } from "@/platform/actions";
 import { tx } from "@/platform/i18n";
 import { useProject } from "@/platform/project";
 import { Button, Checkbox, EmptyState, Icon, IconButton, Spinner, T, fileIconName } from "@/ui";
@@ -145,6 +146,7 @@ export function ReviewView() {
           </span>
         )}
         {status === "loading" && <Spinner size={14} />}
+        <IconButton icon="toolwindow-agents" action="promenade.review.ai" />
         <IconButton icon="refresh" action="promenade.review.refresh" />
         <IconButton icon="branch" action="promenade.review.setTarget" />
         <IconButton icon="close" action="promenade.review.stop" />
@@ -160,6 +162,12 @@ export function ReviewView() {
         <EmptyState title={tx("No changes against the target branch")} />
       ) : (
         <div className={styles.body}>
+          {!plan && status === "ready" && (
+            <button type="button" className={styles.askAi} onClick={() => void executeAction("promenade.review.ai")}>
+              <Icon name="toolwindow-agents" size={14} />
+              {tx("Review with AI")}
+            </button>
+          )}
           {plan && (
             <section className={styles.plan} aria-label={tx("AI review")}>
               <div className={styles.planHead}>

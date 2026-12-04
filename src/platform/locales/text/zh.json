@@ -12660,5 +12660,12 @@
   "{notes} notes": "{notes} 条注释",
   "Check: {focus}": "检查：{focus}",
   "Note": "注释",
-  "Risk": "风险"
+  "Risk": "风险",
+  "No agent session to review the changes": "没有可审查更改的代理会话",
+  "Start a session in the Agents window, then ask again.": "在代理窗口中启动会话，然后再试一次。",
+  "Review with Which Session?": "用哪个会话审查？",
+  "The review could not be asked to {title}": "无法请求 {title} 进行审查",
+  "{title} is reviewing the changes": "{title} 正在审查更改",
+  "Review with AI": "AI 审查",
+  "Asks the agent session working on the changes to review them: a plan of the files sorted by risk, and notes between the lines of code.": "请处理这些更改的代理会话审查它们：按风险排序的文件计划，以及代码行之间的注释。"
 }

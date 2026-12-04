@@ -5765,5 +5765,12 @@
   "Check: {focus}": "Check: {focus}",
   "Note": "Note",
   "Risk": "Risk",
-  "Dismiss": "Dismiss"
+  "Dismiss": "Dismiss",
+  "No agent session to review the changes": "No agent session to review the changes",
+  "Start a session in the Agents window, then ask again.": "Start a session in the Agents window, then ask again.",
+  "Review with Which Session?": "Review with Which Session?",
+  "The review could not be asked to {title}": "The review could not be asked to {title}",
+  "{title} is reviewing the changes": "{title} is reviewing the changes",
+  "Review with AI": "Review with AI",
+  "Asks the agent session working on the changes to review them: a plan of the files sorted by risk, and notes between the lines of code.": "Asks the agent session working on the changes to review them: a plan of the files sorted by risk, and notes between the lines of code."
 }

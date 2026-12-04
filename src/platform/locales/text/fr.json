@@ -6019,5 +6019,12 @@
   "Check: {focus}": "À vérifier : {focus}",
   "Note": "Note",
   "Risk": "Risque",
-  "Question": "Question"
+  "Question": "Question",
+  "No agent session to review the changes": "Aucune session d'agent pour relire les changements",
+  "Start a session in the Agents window, then ask again.": "Lancez une session dans la fenêtre Agents, puis redemandez.",
+  "Review with Which Session?": "Relire avec quelle session ?",
+  "The review could not be asked to {title}": "Impossible de demander la review à {title}",
+  "{title} is reviewing the changes": "{title} relit les changements",
+  "Review with AI": "Review IA",
+  "Asks the agent session working on the changes to review them: a plan of the files sorted by risk, and notes between the lines of code.": "Demande à la session d'agent qui travaille sur les changements de les relire : un plan des fichiers triés par risque, et des notes entre les lignes de code."
 }

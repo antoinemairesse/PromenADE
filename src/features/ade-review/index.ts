@@ -9,6 +9,7 @@ import { registerActions } from "@/platform/actions";
 import { onIdeEvent } from "@/platform/ipc";
 import { useProject } from "@/platform/project";
 import { registerToolWindow, toolWindowService } from "@/workbench/contributions";
+import { reviewWithAi } from "./aiReview";
 import { annotationEditorExtension } from "./annotations";
 import { reviewEditorExtension } from "./editor";
 import { adjacentFile } from "./model";
@@ -119,6 +120,23 @@ export function activate(): () => void {
         category: "Review",
         when: "projectOpen",
         run: () => step(-1),
+      },
+      {
+        id: "promenade.review.ai",
+        title: "Review with AI",
+        description:
+          "Asks the agent session working on the changes to review them: a plan of the files sorted by risk, and notes between the lines of code.",
+        category: "Review",
+        icon: "toolwindow-agents",
+        when: "projectOpen",
+        keywords: ["ai", "agent", "claude", "review", "risk"],
+        enabled: () => {
+          const s = useReview.getState();
+          return s.active && s.status === "ready" && s.files.length > 0;
+        },
+        run: async () => {
+          await reviewWithAi();
+        },
       },
       {
         id: "promenade.review.toggleViewed",

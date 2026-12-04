@@ -178,3 +178,20 @@
   color: var(--fg-muted);
   font-size: var(--fs-small);
 }
+.askAi {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  margin: var(--space-1-5) var(--space-2) 0;
+  padding: 0 var(--space-1);
+  height: var(--h-row);
+  border: 0;
+  border-radius: var(--radius-row);
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
+}
+.askAi:hover {
+  background: var(--bg-toolbar-hover);
+}
