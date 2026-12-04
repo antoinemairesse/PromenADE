@@ -12611,8 +12611,6 @@
   "Next File in Review": "审查中的下一个文件",
   "Previous File in Review": "审查中的上一个文件",
   "No Git repository in this project": "此项目中没有 Git 仓库",
-  "Review the changes of this branch": "审查此分支的更改",
-  "Every file that changed against the target branch, highlighted in the code.": "相对目标分支发生变化的每个文件，并在代码中突出显示。",
   "{length} files changed against {target}": "相对 {target} 有 {length} 个文件发生变化",
   "Looking for the target branch…": "正在查找目标分支…",
   "No target branch found": "未找到目标分支",
@@ -12695,5 +12693,10 @@
   "Portuguese": "葡萄牙语",
   "Chinese": "中文",
   "Japanese": "日语",
-  "Review in {language}": "用{language}审查"
+  "Review in {language}": "用{language}审查",
+  "The IDE's MCP server could not be turned on": "无法开启 IDE 的 MCP 服务器",
+  "Let Agents Use the IDE?": "允许代理使用 IDE？",
+  "The IDE's MCP server is off, so the agent cannot show its review here (the plan of the files, the notes in the code). Turn it on? It only listens on this computer.": "IDE 的 MCP 服务器已关闭，因此代理无法在此显示审查（文件计划、代码中的注释）。要开启吗？它只在本机监听。",
+  "Turn On": "开启",
+  "The IDE's MCP server is off: the AI review can't show up here.": "IDE 的 MCP 服务器已关闭：AI 审查无法显示在此处。"
 }

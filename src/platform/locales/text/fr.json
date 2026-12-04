@@ -5968,8 +5968,6 @@
   "Next File in Review": "Fichier suivant de la review",
   "Previous File in Review": "Fichier précédent de la review",
   "No Git repository in this project": "Aucun dépôt Git dans ce projet",
-  "Review the changes of this branch": "Relire les changements de cette branche",
-  "Every file that changed against the target branch, highlighted in the code.": "Chaque fichier modifié par rapport à la branche cible, surligné dans le code.",
   "{length} files changed against {target}": "{length} fichiers modifiés par rapport à {target}",
   "Looking for the target branch…": "Recherche de la branche cible…",
   "No target branch found": "Aucune branche cible trouvée",
@@ -6055,5 +6053,10 @@
   "Portuguese": "portugais",
   "Chinese": "chinois",
   "Japanese": "japonais",
-  "Review in {language}": "Review en {language}"
+  "Review in {language}": "Review en {language}",
+  "The IDE's MCP server could not be turned on": "Le serveur MCP de l'IDE n'a pas pu être activé",
+  "Let Agents Use the IDE?": "Laisser les agents utiliser l'IDE ?",
+  "The IDE's MCP server is off, so the agent cannot show its review here (the plan of the files, the notes in the code). Turn it on? It only listens on this computer.": "Le serveur MCP de l'IDE est désactivé : l'agent ne peut pas afficher sa review ici (le plan des fichiers, les notes dans le code). L'activer ? Il n'écoute que sur cet ordinateur.",
+  "Turn On": "Activer",
+  "The IDE's MCP server is off: the AI review can't show up here.": "Le serveur MCP de l'IDE est désactivé : la review IA ne peut pas s'afficher ici."
 }

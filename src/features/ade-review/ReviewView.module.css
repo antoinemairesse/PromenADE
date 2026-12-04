@@ -248,3 +248,36 @@
   color: var(--fg-secondary);
   font-size: var(--fs-small);
 }
+.mcpOff {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  margin: var(--space-1-5) var(--space-2) 0;
+  padding: 6px 8px;
+  border: 1px solid var(--warning);
+  border-radius: var(--radius-control);
+  color: var(--fg-secondary);
+  font-size: var(--fs-small);
+}
+.mcpOff > :first-child {
+  flex: none;
+  color: var(--warning);
+}
+.mcpOffText {
+  flex: 1;
+  min-width: 0;
+}
+.mcpOn {
+  flex: none;
+  padding: 0 6px;
+  height: var(--h-row);
+  border: 0;
+  border-radius: var(--radius-row);
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
+}
+.mcpOn:hover {
+  background: var(--bg-hover);
+}

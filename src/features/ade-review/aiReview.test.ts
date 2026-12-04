@@ -8,7 +8,9 @@ const mocks = vi.hoisted(() => ({
   pick: vi.fn(),
   choose: vi.fn(),
   openTask: vi.fn(),
+  ensureIdeMcp: vi.fn(),
 }));
+vi.mock("@/features/ade-agent/ideMcp", () => ({ ensureIdeMcp: mocks.ensureIdeMcp }));
 vi.mock("@/workbench/notificationStore", () => ({ notify: mocks.notify }));
 vi.mock("@/workbench/inputDialogs", () => ({ pickItems: mocks.pick, chooseItem: mocks.choose }));
 vi.mock("@/features/agents/commitMessage", () => ({ pickAgent: mocks.pickAgent }));
@@ -51,6 +53,7 @@ beforeEach(() => {
     files: [file("src/a.ts"), file("src/b.ts", "untracked")],
   });
   mocks.agentPrompt.mockResolvedValue({ status: "ok", data: null });
+  mocks.ensureIdeMcp.mockResolvedValue(true);
 });
 afterEach(() => {
   vi.clearAllMocks();
@@ -98,6 +101,8 @@ describe("reviewWithAi", () => {
     });
     expect(await reviewWithAi()).toBe(true);
     expect(mocks.pick).not.toHaveBeenCalled();
+    // The IDE's MCP server is offered first, so the review can show up in the IDE.
+    expect(mocks.ensureIdeMcp).toHaveBeenCalled();
     expect(mocks.agentPrompt).toHaveBeenCalledWith(
       "mine",
       expect.objectContaining({ text: expect.stringContaining("- src/a.ts\n- src/b.ts [new, not committed]") }),

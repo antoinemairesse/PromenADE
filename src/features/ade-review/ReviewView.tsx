@@ -5,19 +5,20 @@
  * review plan, the files come riskiest first with its summary, the trivial ones folded away.
  */
 import type { ChangeKind } from "@/bindings";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useEditorRegistry } from "@/editor/api";
 import { executeAction } from "@/platform/actions";
 import { tx } from "@/platform/i18n";
 import { useProject } from "@/platform/project";
 import { Button, Checkbox, EmptyState, Icon, IconButton, Spinner, T, fileIconName } from "@/ui";
-import { editorService } from "@/workbench/contributions";
+import { editorService, useToolWindowShown } from "@/workbench/contributions";
 import { samePath, type ReviewFile } from "./model";
 import { chooseTarget } from "./target";
 import { startReview, useReview } from "./store";
 import { setViewed, useViewed } from "./viewed";
 import { annotationsOf, useAnnotations } from "./annotations";
 import { JobProgress } from "@/features/ade-agent/JobProgress";
+import { enableIdeMcp, useIdeMcp } from "@/features/ade-agent/ideMcp";
 import { useJobs } from "@/features/ade-agent/session";
 import { projectDrafts, sendDrafts, useDrafts } from "@/features/ade-comment/drafts";
 import { languageName, useReviewLanguage } from "./aiReview";
@@ -140,6 +141,12 @@ export function ReviewView() {
   const reviewing = useJobs((s) => !!s.jobs.review);
   const commenting = useJobs((s) => !!s.jobs.comments);
   const language = useReviewLanguage((s) => s.language);
+  const ideMcp = useIdeMcp();
+  const shown = useToolWindowShown();
+  const isGit = !!project?.isGit;
+  useEffect(() => {
+    if (shown && isGit && !active) void startReview();
+  }, [shown, isGit, active]);
   const [showTrivial, setShowTrivial] = useState(false);
   const planned = plannedFiles(files, plan);
   const trivial = planned.filter((p) => p.entry?.risk === "trivial");
@@ -158,15 +165,8 @@ export function ReviewView() {
   );
 
   if (!project?.isGit) return <EmptyState title={tx("No Git repository in this project")} />;
-  if (!active)
-    return (
-      <EmptyState
-        title={tx("Review the changes of this branch")}
-        actions={<Button onClick={() => void startReview()}>{tx("Start Review")}</Button>}
-      >
-        <T>Every file that changed against the target branch, highlighted in the code.</T>
-      </EmptyState>
-    );
+  // Opening the window is asking for the review: it starts on its own.
+  if (!active) return <Spinner size={16} />;
 
   return (
     <div className={styles.view}>
@@ -196,6 +196,17 @@ export function ReviewView() {
         <EmptyState title={tx("No changes against the target branch")} />
       ) : (
         <div className={styles.body}>
+          {!ideMcp && status === "ready" && (
+            <div className={styles.mcpOff} role="note">
+              <Icon name="warning" size={14} />
+              <span className={styles.mcpOffText}>
+                {tx("The IDE's MCP server is off: the AI review can't show up here.")}
+              </span>
+              <button type="button" className={styles.mcpOn} onClick={() => void enableIdeMcp()}>
+                {tx("Turn On")}
+              </button>
+            </div>
+          )}
           {reviewing ? (
             <JobProgress kind="review" label={tx("Reviewing the changes")} />
           ) : (

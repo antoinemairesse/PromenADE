@@ -1,7 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 
-const mocks = vi.hoisted(() => ({ openFile: vi.fn() }));
+const mocks = vi.hoisted(() => ({ openFile: vi.fn(), settingsSet: vi.fn() }));
+vi.mock("@/platform/ipc", async (original) => {
+  const real = await original<typeof import("@/platform/ipc")>();
+  return { ...real, commands: { ...real.commands, settingsSet: mocks.settingsSet } };
+});
 vi.mock("@/workbench/contributions", async (original) => {
   const real = await original<typeof import("@/workbench/contributions")>();
   return { ...real, editorService: () => ({ openFile: mocks.openFile }) };
@@ -39,9 +43,27 @@ describe("ReviewView", () => {
     expect(screen.getByText("No Git repository in this project")).toBeInTheDocument();
   });
 
-  it("offers to start a review", () => {
+  it("starts the review as soon as the window is shown", async () => {
+    const store = await import("./store");
+    const start = vi.spyOn(store, "startReview").mockResolvedValue();
     render(<ReviewView />);
-    expect(screen.getByRole("button", { name: "Start Review" })).toBeInTheDocument();
+    expect(start).toHaveBeenCalledTimes(1);
+    start.mockRestore();
+  });
+
+  it("says when the IDE's MCP server is off, and turns it on", () => {
+    useReview.setState({
+      active: true,
+      status: "ready",
+      root: "/repo",
+      target: "main",
+      base: "b",
+      files: [{ path: "/repo/a.ts", rel: "a.ts", kind: "modified", oldRel: null }],
+    });
+    render(<ReviewView />);
+    expect(screen.getByRole("note")).toHaveTextContent("The IDE's MCP server is off");
+    fireEvent.click(screen.getByRole("button", { name: "Turn On" }));
+    expect(mocks.settingsSet).toHaveBeenCalledWith("global", "mcpServer.enabled", "true");
   });
 
   it("lists the changed files and opens one in the editor", () => {

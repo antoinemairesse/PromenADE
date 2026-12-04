@@ -8,6 +8,7 @@
  */
 import { create } from "zustand";
 import type { AgentTask } from "@/bindings";
+import { ensureIdeMcp } from "@/features/ade-agent/ideMcp";
 import { ask, chooseSession, NEW_SESSION, openSessions } from "@/features/ade-agent/session";
 import { sessionFor } from "@/features/ade-comment/model";
 import { tx } from "@/platform/i18n";
@@ -104,6 +105,8 @@ async function reviewer(files: readonly ReviewFile[]): Promise<AgentTask | typeo
 export async function reviewWithAi(): Promise<boolean> {
   const { root, target, files, status } = useReview.getState();
   if (!root || !target || status !== "ready" || !files.length) return false;
+  // Without the IDE's MCP server the agent can still review, but only answers in its session.
+  await ensureIdeMcp();
   const to = await reviewer(files);
   if (!to) return false;
   const prompt = reviewPrompt(target, files, useReviewLanguage.getState().language);

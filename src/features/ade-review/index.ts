@@ -107,7 +107,11 @@ export function activate(): () => void {
         category: "Review",
         icon: "close",
         when: "projectOpen",
-        run: () => stopReview(),
+        // The window would start it again: closing the review closes it.
+        run: () => {
+          stopReview();
+          toolWindowService().hide(REVIEW_TOOL_WINDOW);
+        },
       },
       {
         id: "promenade.review.nextFile",

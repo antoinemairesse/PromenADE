@@ -5709,8 +5709,6 @@
   "Next File in Review": "Next File in Review",
   "Previous File in Review": "Previous File in Review",
   "No Git repository in this project": "No Git repository in this project",
-  "Review the changes of this branch": "Review the changes of this branch",
-  "Every file that changed against the target branch, highlighted in the code.": "Every file that changed against the target branch, highlighted in the code.",
   "{length} files changed against {target}": "{length} files changed against {target}",
   "Looking for the target branch…": "Looking for the target branch…",
   "No target branch found": "No target branch found",
@@ -5800,5 +5798,10 @@
   "Portuguese": "Portuguese",
   "Chinese": "Chinese",
   "Japanese": "Japanese",
-  "Review in {language}": "Review in {language}"
+  "Review in {language}": "Review in {language}",
+  "The IDE's MCP server could not be turned on": "The IDE's MCP server could not be turned on",
+  "Let Agents Use the IDE?": "Let Agents Use the IDE?",
+  "The IDE's MCP server is off, so the agent cannot show its review here (the plan of the files, the notes in the code). Turn it on? It only listens on this computer.": "The IDE's MCP server is off, so the agent cannot show its review here (the plan of the files, the notes in the code). Turn it on? It only listens on this computer.",
+  "Turn On": "Turn On",
+  "The IDE's MCP server is off: the AI review can't show up here.": "The IDE's MCP server is off: the AI review can't show up here."
 }
