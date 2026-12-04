@@ -4,6 +4,7 @@ import { create } from "zustand";
 import { executeAction } from "@/platform/actions";
 import { revealInFileManager } from "@/platform/fileManager";
 import { t as translate, useT } from "@/platform/i18n";
+import { brand } from "@/platform/brand"; // PromenADE
 import { commands, isTauri, type AppInfo, type BuildInfo } from "@/platform/ipc";
 import { openExternalUrl } from "@/platform/openUrl";
 import clsx from "clsx";
@@ -86,7 +87,9 @@ function AboutDialog({ onClose }: { onClose: () => void }) {
       <div className={styles.about}>
         <img className={styles.logo} src={logo} alt="" width={64} height={64} />
         <div className={styles.aboutBody}>
-          <div className={clsx(styles.productName, selectableText)}>OpenIDEA {build?.version ?? ""}</div>
+          <div className={clsx(styles.productName, selectableText)}>
+            {brand("OpenIDEA")} {build?.version ?? ""}
+          </div>
           {build && (
             <div className={clsx(styles.aboutLine, selectableText)}>
               {t("app.about.build")} #{build.build} ({build.profile})

@@ -27,6 +27,7 @@
 import { createContext, useCallback, useContext, useMemo } from "react";
 import { create } from "zustand";
 import en from "./locales/en.json";
+import { brand } from "./brand"; // PromenADE
 
 export type Catalog = Record<string, string>;
 export type MessageParams = Record<string, string | number | boolean | null | undefined>;
@@ -179,7 +180,7 @@ export function t(key: string, params?: MessageParams): string {
 function translateWith(s: Pick<I18nState, "locale" | "messages">, key: string, params?: MessageParams): string {
   const message = lookup(key, s);
   if (message === undefined) return key;
-  return formatMessage(message, params, s.locale);
+  return brand(formatMessage(message, params, s.locale));
 }
 
 /** `t` bound to the current locale; components re-render when it changes. */
@@ -257,8 +258,8 @@ function translateSource(texts: Catalog, text: string | TemplateStringsArray | u
   // A tag without `${}` spells out its whole text, which is looked up as written.
   if (text !== undefined && typeof text !== "string" && !values.length) text = text[0]!;
   if (text === undefined || typeof text === "string")
-    return text && (texts[text] ?? (keptInEnglish(text) ? text : (rebuild(texts, text) ?? text)));
-  return buildText(texts, { strings: text, values });
+    return text && brand(texts[text] ?? (keptInEnglish(text) ? text : (rebuild(texts, text) ?? text)));
+  return brand(buildText(texts, { strings: text, values }));
 }
 
 /** Text built by a `tx` tag: the template's literal parts and the interpolated values. */
@@ -370,13 +371,13 @@ function translateText(texts: Catalog, text: string): string {
  * templates such as `"{name} failed"`, translating the substituted parts as text.
  */
 export function txTemplate(text: string): string {
-  return translateText(useI18n.getState().texts, text);
+  return brand(translateText(useI18n.getState().texts, text));
 }
 
 /** `txTemplate` bound to the current locale; components re-render when it changes. */
 export function useTxTemplate(): (text: string) => string {
   const texts = useI18n((s) => s.texts);
-  return useCallback((text: string) => translateText(texts, text), [texts]);
+  return useCallback((text: string) => brand(translateText(texts, text)), [texts]);
 }
 
 /** All keys with `prefix`, across the active catalog and the English fallback. */

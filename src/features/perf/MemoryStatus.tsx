@@ -11,6 +11,7 @@ import { executeAction } from "@/platform/actions";
 import { call, commands, isTauri, type AppMetrics } from "@/platform/ipc";
 import { formatBytes, formatCount, formatMs, formatSize, formatUptime } from "./format";
 import { indicatorLabel, indicatorTooltip, memorySections, summarizeMemory, type BreakdownRow } from "./memory";
+import { brand } from "@/platform/brand"; // PromenADE
 import { startPolling } from "./poll";
 import { METRICS_INTERVAL_MS, refreshMetrics, usePerf } from "./store";
 import styles from "./perf.module.css";
@@ -34,8 +35,8 @@ export function MemoryStatus() {
 
   if (!metrics) return null;
   const summary = summarizeMemory(metrics);
-  const label = indicatorLabel(summary);
-  const tooltip = indicatorTooltip(summary);
+  const label = brand(indicatorLabel(summary));
+  const tooltip = brand(indicatorTooltip(summary));
   return (
     <>
       <BarButton
@@ -134,9 +135,9 @@ export function MemoryDetails({ metrics: m }: { metrics: AppMetrics }) {
         <span className={styles.end} />
       </div>
       {sections.map((sec) => (
-        <div key={sec.title} className={styles.section} aria-label={sec.title} role="group">
+        <div key={sec.title} className={styles.section} aria-label={brand(sec.title)} role="group">
           <div className={clsx(styles.groupRow, styles.processRow)}>
-            <span className={styles.groupTitle}>{sec.title}</span>
+            <span className={styles.groupTitle}>{brand(sec.title)}</span>
             <span className={clsx(styles.value, styles.cpu)}>{sec.cpu}</span>
             <span className={clsx(styles.value, styles.memory)}>{sec.total}</span>
             <span className={styles.end} />

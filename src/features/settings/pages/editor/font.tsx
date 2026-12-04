@@ -15,6 +15,7 @@ import type { PageSpec } from "../spec";
 import { EditorSections, type EditorSection, sectionLabels } from "./kit";
 import styles from "./Editor.module.css";
 import { tx, txPart } from "@/platform/i18n";
+import { brand } from "@/platform/brand"; // PromenADE
 
 function FontRow() {
   const [family, setFamily] = useSetting<string>("editor.fontFamily");
@@ -181,7 +182,7 @@ function Preview() {
   const [ligatures] = useSetting<boolean>("editor.ligatures");
   const [weight] = useSetting<number>("editor.fontWeight");
   const [boldWeight] = useSetting<number>("editor.boldFontWeight");
-  const [text, setText] = useState(SAMPLE);
+  const [text, setText] = useState(() => brand(SAMPLE));
   const fam = monoFontFamily(family, fallback, "var(--font-mono)");
   return (
     <>
