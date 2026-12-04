@@ -36,7 +36,7 @@ Python (Django), a self-hosted GitLab and Claude Code.
 | **IDE basics** from OpenIDEA: changed files, commits, branches, Ctrl+click, highlighting, errors and warnings, search                          | Available |
 | **JetBrains compatibility**: IntelliJ keymap, import of a JetBrains `settings.zip` and recent projects                                         | Available |
 | **Lighter workbench**: features outside the workflow are not activated; a dock with the integrations' official coloured icons                  | Available |
-| **Simple review**: every changed file against the merge request's target branch, highlighted in the real code file, Ctrl+click still works     | Planned   |
+| **Simple review**: every changed file against the merge request's target branch, highlighted in the real code file, Ctrl+click still works     | Available |
 | **Inline comments sent to the agent**: comment a line and the comment goes to the Claude Code session that wrote it (one session per worktree) | Planned   |
 | **Viewed files**: a file marked viewed stays viewed until a new commit changes it, as in a GitLab merge request                                | Planned   |
 | **AI review**: a review plan with files sorted by risk, trivial files folded, short explanations inserted between the lines of code            | Planned   |

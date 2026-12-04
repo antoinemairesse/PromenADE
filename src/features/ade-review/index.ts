@@ -1,0 +1,118 @@
+/**
+ * Simple review: every file that changed against the target branch (the merge request's),
+ * uncommitted changes included, listed in the Review tool window and marked in the real
+ * editor. See `model.ts` for what is compared and `editor.ts` for how it shows.
+ */
+import "./review.css";
+import { activeEditor, registerEditorContribution } from "@/editor/api";
+import { registerActions } from "@/platform/actions";
+import { onIdeEvent } from "@/platform/ipc";
+import { useProject } from "@/platform/project";
+import { registerToolWindow, toolWindowService } from "@/workbench/contributions";
+import { reviewEditorExtension } from "./editor";
+import { adjacentFile } from "./model";
+import { openReviewFile, ReviewView } from "./ReviewView";
+import { loadReview, startReview, stopReview, useReview } from "./store";
+import { chooseTarget } from "./target";
+
+export const REVIEW_TOOL_WINDOW = "review";
+
+const RELOAD_DELAY_MS = 400;
+
+function step(direction: 1 | -1) {
+  const { files } = useReview.getState();
+  const file = adjacentFile(
+    files.filter((f) => f.kind !== "deleted"),
+    activeEditor()?.ctx.path ?? null,
+    direction,
+  );
+  if (file) openReviewFile(file);
+}
+
+/** Reloads the running review when the repository or the project changes. */
+function followRepository(): () => void {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const reload = () => {
+    if (!useReview.getState().active) return;
+    if (timer) clearTimeout(timer);
+    timer = setTimeout(() => void loadReview(), RELOAD_DELAY_MS);
+  };
+  const offVcs = onIdeEvent("vcsChanged", reload);
+  const offProject = useProject.subscribe((s, prev) => {
+    if (s.project?.root !== prev.project?.root) reload();
+  });
+  return () => {
+    if (timer) clearTimeout(timer);
+    offVcs();
+    offProject();
+  };
+}
+
+export function activate(): () => void {
+  const disposers = [
+    registerToolWindow({
+      id: REVIEW_TOOL_WINDOW,
+      title: "Review",
+      icon: "toolwindow-pull-requests",
+      anchor: "left",
+      order: 5,
+      component: ReviewView,
+    }),
+    registerEditorContribution({ id: "promenade.review", order: 130, extensions: reviewEditorExtension }),
+    followRepository(),
+    registerActions([
+      {
+        id: "promenade.review.start",
+        title: "Start Review",
+        description: "Lists every file that changed against the target branch and highlights its changes in the code.",
+        category: "Review",
+        icon: "toolwindow-pull-requests",
+        when: "projectOpen",
+        keywords: ["review", "merge request", "diff", "changes"],
+        run: () => {
+          toolWindowService().show(REVIEW_TOOL_WINDOW, true);
+          void startReview();
+        },
+      },
+      {
+        id: "promenade.review.refresh",
+        title: "Refresh Review",
+        category: "Review",
+        icon: "refresh",
+        when: "projectOpen",
+        run: () => void loadReview(),
+      },
+      {
+        id: "promenade.review.setTarget",
+        title: "Choose Review Target Branch…",
+        category: "Review",
+        icon: "branch",
+        when: "projectOpen",
+        run: () => void chooseTarget(),
+      },
+      {
+        id: "promenade.review.stop",
+        title: "Stop Review",
+        category: "Review",
+        icon: "close",
+        when: "projectOpen",
+        run: () => stopReview(),
+      },
+      {
+        id: "promenade.review.nextFile",
+        title: "Next File in Review",
+        category: "Review",
+        when: "projectOpen",
+        run: () => step(1),
+      },
+      {
+        id: "promenade.review.previousFile",
+        title: "Previous File in Review",
+        category: "Review",
+        when: "projectOpen",
+        run: () => step(-1),
+      },
+    ]),
+  ];
+  return () => disposers.reverse().forEach((d) => d());
+}

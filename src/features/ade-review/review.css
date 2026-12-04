@@ -1,0 +1,23 @@
+/*
+ * Simple review marks in the editor (editor.ts). Global classes: CodeMirror decorations
+ * name them. Colours come from the diff vocabulary of the theme tokens.
+ */
+.ade-review-added {
+  background: color-mix(in srgb, var(--diff-inserted) 75%, transparent);
+}
+
+.ade-review-modified {
+  background: color-mix(in srgb, var(--diff-modified) 75%, transparent);
+}
+
+.ade-review-removed {
+  padding: 0 2px 0 6px;
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+  box-shadow: inset 2px 0 0 color-mix(in srgb, var(--danger) 60%, transparent);
+  color: var(--fg-secondary);
+  user-select: text;
+}
+
+.ade-review-removed-line {
+  white-space: pre;
+}

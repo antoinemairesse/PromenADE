@@ -1,13 +1,27 @@
 /**
  * PromenADE's shell: what makes this fork look and feel like PromenADE on top of the upstream
  * workbench. The feature profile (`profile.ts`) is applied by `features/index.ts`; this feature
- * adds the dock styling and the integrations' coloured dock icons.
+ * adds the dock styling, the integrations' coloured dock icons, and activates PromenADE's own
+ * features, so upstream's feature list needs no entry for each of them.
  */
 import "./dock.css";
+import { activate as review } from "@/features/ade-review";
 import { installDockIcons } from "./dockIcons";
 
 export { keepFeature } from "./profile";
 
+/** PromenADE's own features, in activation order. */
+const FEATURES: Array<[string, () => void | (() => void)]> = [["ade-review", review]];
+
 export function activate(): () => void {
-  return installDockIcons();
+  const disposers = [installDockIcons()];
+  for (const [name, activateFeature] of FEATURES) {
+    try {
+      const dispose = activateFeature();
+      if (dispose) disposers.push(dispose);
+    } catch (e) {
+      console.error(`feature ${name} failed to activate`, e);
+    }
+  }
+  return () => disposers.reverse().forEach((d) => d());
 }

@@ -1,0 +1,65 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+
+const mocks = vi.hoisted(() => ({ openFile: vi.fn() }));
+vi.mock("@/workbench/contributions", async (original) => {
+  const real = await original<typeof import("@/workbench/contributions")>();
+  return { ...real, editorService: () => ({ openFile: mocks.openFile }) };
+});
+
+import { useProject } from "@/platform/project";
+import type { ProjectInfo } from "@/platform/ipc";
+import { ReviewView } from "./ReviewView";
+import { resetReview, useReview } from "./store";
+
+const project = (isGit: boolean) =>
+  useProject.setState({ project: { root: "/repo", name: "repo", isGit, trusted: true } as unknown as ProjectInfo });
+
+beforeEach(() => {
+  resetReview();
+  project(true);
+});
+afterEach(() => {
+  cleanup();
+  vi.clearAllMocks();
+  useProject.setState({ project: null });
+});
+
+describe("ReviewView", () => {
+  it("says when the project has no Git repository", () => {
+    project(false);
+    render(<ReviewView />);
+    expect(screen.getByText("No Git repository in this project")).toBeInTheDocument();
+  });
+
+  it("offers to start a review", () => {
+    render(<ReviewView />);
+    expect(screen.getByRole("button", { name: "Start Review" })).toBeInTheDocument();
+  });
+
+  it("lists the changed files and opens one in the editor", () => {
+    useReview.setState({
+      active: true,
+      status: "ready",
+      root: "/repo",
+      target: "origin/main",
+      base: "b",
+      files: [
+        { path: "/repo/src/a.ts", rel: "src/a.ts", kind: "modified", oldRel: null },
+        { path: "/repo/gone.ts", rel: "gone.ts", kind: "deleted", oldRel: null },
+      ],
+    });
+    render(<ReviewView />);
+    expect(screen.getByText("2 files changed against origin/main")).toBeInTheDocument();
+    fireEvent.click(screen.getByText("a.ts"));
+    expect(mocks.openFile).toHaveBeenCalledWith("/repo/src/a.ts");
+    expect(screen.getByText("gone.ts").closest("button")).toBeDisabled();
+  });
+
+  it("asks for a target branch when none is found", () => {
+    useReview.setState({ active: true, status: "error", error: "noTarget" });
+    render(<ReviewView />);
+    expect(screen.getByText("No target branch found")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Choose Target Branch…" })).toBeInTheDocument();
+  });
+});
