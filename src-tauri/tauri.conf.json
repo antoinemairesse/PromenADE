@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "OpenIDEA",
+  "productName": "PromenADE",
   "version": "0.1.57",
   "identifier": "ai.l0ng.openidea",
   "build": {
@@ -14,7 +14,7 @@
       {
         "label": "main",
         "create": false,
-        "title": "OpenIDEA",
+        "title": "PromenADE",
         "width": 1440,
         "height": 900,
         "minWidth": 400,
@@ -37,8 +37,8 @@
     "category": "DeveloperTool",
     "copyright": "Copyright © 2026 OpenIDEA contributors",
     "license": "Apache-2.0",
-    "shortDescription": "An open-source IDE inspired by IntelliJ IDEA",
-    "longDescription": "OpenIDEA is an open-source IDE inspired by IntelliJ IDEA. Not affiliated with JetBrains.",
+    "shortDescription": "An open-source ADE for coding and reviewing with AI agents, based on OpenIDEA",
+    "longDescription": "PromenADE is an open-source agent development environment based on OpenIDEA. Not affiliated with JetBrains.",
     "macOS": {
       "entitlements": "./Entitlements.plist",
       "minimumSystemVersion": "11.0"
@@ -48,7 +48,7 @@
   "plugins": {
     "updater": {
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDFCOUU0MUFFOUY4NzZCNkQKUldSdGE0ZWZya0dlRzNnRFJUR2loUVdNZ1BmamxkNzFoaWNPUTBsRmI0cjhxZFRqQURybkMwakEK",
-      "endpoints": ["https://github.com/l0ng-ai/openidea/releases/latest/download/latest.json"]
+      "endpoints": ["https://github.com/antoinemairesse/PromenADE/releases/latest/download/latest.json"]
     }
   }
 }

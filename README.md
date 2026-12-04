@@ -1,85 +1,77 @@
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="src-tauri/icons/source/openidea-wordmark-dark.svg">
-    <img src="src-tauri/icons/source/openidea-wordmark.svg" alt="OpenIDEA" height="56">
-  </picture>
-</p>
+# PromenADE
 
-<p align="center">
-  The IDE you know, rebuilt in Rust.
-</p>
+A calm Agent Development Environment: write code, run your Claude Code sessions and review
+their work in one place, one thing at a time.
 
-<p align="center">
-  English · <a href="README.zh-CN.md">简体中文</a> · <a href="README.tr.md">Türkçe</a> · <a href="README.ru.md">Русский</a>
-</p>
+PromenADE is a fork of [OpenIDEA](https://github.com/l0ng-ai/openidea), a native IDE with a
+Rust core. It keeps OpenIDEA's engine (editor, code insight, Git, search, run and debug,
+JetBrains keymaps and settings import) and changes the front: a lighter interface with only
+the features an agent-driven workflow needs, and review tools built around coding agents.
 
-<p align="center">
-  <a href="https://github.com/l0ng-ai/openidea/releases/latest"><b>Download</b></a>
-  &nbsp;·&nbsp;
-  <a href="https://openidea.sh">Docs</a>
-  &nbsp;·&nbsp;
-  <a href="#benchmark">Benchmark</a>
-  &nbsp;·&nbsp;
-  <a href="#plugins">Plugins</a>
-  &nbsp;·&nbsp;
-  <a href="#community">Community</a>
-</p>
+> **Status: early development.** The shell (lighter workbench, dock, name) is in place; the
+> review features below are being built.
 
-https://github.com/user-attachments/assets/234dd54c-1255-4b3a-b35c-533d78d737c0
+## Why
 
-OpenIDEA brings the IntelliJ IDEA way of working — its keymap, its tool windows,
-its search-everything habits — to a native app with a Rust core.
+Most IDEs and agent environments show everything at once. PromenADE shows what you need for
+the task at hand and hides the rest. It is built for a daily workflow with Java (Quarkus),
+Python (Django), a self-hosted GitLab and Claude Code.
 
-Editor, code insight, debugger, Git, terminal, database and HTTP clients,
-for 60+ languages. Builds for macOS, Windows and Linux.
+## Features
 
-On macOS you can also install it with Homebrew:
+| Feature                                                                                                                                        | Status    |
+| ---------------------------------------------------------------------------------------------------------------------------------------------- | --------- |
+| **IDE basics** from OpenIDEA: changed files, commits, branches, Ctrl+click, highlighting, errors and warnings, search                          | Available |
+| **JetBrains compatibility**: IntelliJ keymap, import of a JetBrains `settings.zip` and recent projects                                         | Available |
+| **Lighter workbench**: features outside the workflow are not activated; a dock with the integrations' official coloured icons                  | Available |
+| **Simple review**: every changed file against the merge request's target branch, highlighted in the real code file, Ctrl+click still works     | Planned   |
+| **Inline comments sent to the agent**: comment a line and the comment goes to the Claude Code session that wrote it (one session per worktree) | Planned   |
+| **Viewed files**: a file marked viewed stays viewed until a new commit changes it, as in a GitLab merge request                                | Planned   |
+| **AI review**: a review plan with files sorted by risk, trivial files folded, short explanations inserted between the lines of code            | Planned   |
+| **Test mode**: each test body is shown as one line saying what the test checks                                                                 | Planned   |
+| **Claude sessions**: sessions window and 5-hour / weekly usage always visible                                                                  | Planned   |
+| **GitLab**: issues, merge requests and their comments                                                                                          | Planned   |
+| **The agent drives the IDE over MCP**: task list and progress, annotations, opening files                                                      | Planned   |
 
-```bash
-brew install --cask l0ng-ai/tap/openidea
+## Build and run
+
+Prerequisites: [Rust](https://rustup.rs) 1.96 or later, Node.js 22, pnpm 11, and the
+[Tauri prerequisites](https://tauri.app/start/prerequisites/) for your platform.
+
+```sh
+pnpm install
+pnpm tauri dev      # build and launch the app (the first build takes several minutes)
+pnpm test           # frontend tests
+cargo test          # backend tests
 ```
 
-## Benchmark
+OpenIDEA's [AGENTS.md](AGENTS.md) describes the architecture, commands and checks in detail.
 
-Opening [freqtrade](https://github.com/freqtrade/freqtrade) (Python, ~770 files)
-with warm caches, median of 5 runs:
+## How the fork is organised
 
-|                             | OpenIDEA          | IntelliJ IDEA 2026.2.3 |
-| --------------------------- | ----------------- | ---------------------- |
-| Window with the project     | **0.9 s**         | 3.1 s                  |
-| Ready (CPU settled)         | **1.1 s**         | 13.2 s                 |
-| Memory (USS, all processes) | **169 MB**        | 2011 MB                |
-| CPU time until ready        | **2.4 s**         | 47.9 s                 |
-| Idle CPU                    | **4 %** of a core | 7 % of a core          |
-| Quit                        | **0.3 s**         | 5.9 s                  |
+PromenADE's own code lives in separate modules so that rebasing on OpenIDEA stays simple:
 
-A release build of OpenIDEA from `main` and IDEA with default settings and plugins, on
-Windows 11, 32-core AMD, 62 GB RAM.
-IDEA analyses Python more deeply, so "ready" doesn't mean the same work on
-both sides. Both are measured from the outside, the same way: see
-[`perf/compare`](perf/compare) to run it on your machine and projects.
+- `src/features/ade-*`: PromenADE features. `ade-shell` holds the feature profile (which
+  upstream features are hidden, `profile.ts`), the dock styling and the dock icons.
+- Changes to OpenIDEA files are kept to a few lines. Today: `src/features/index.ts` (registers
+  `ade-shell` and applies the profile), the app name and update endpoint in
+  `src-tauri/tauri.conf.json`, the splash screen (`index.html`, `public/splash.css`), the title
+  bar's default label and the two tests that follow them.
+- Every PromenADE feature has tests, so a rebase can be checked by running them.
 
-## Plugins
+### Updating from OpenIDEA
 
-Plugins add actions, completion, quick fixes, tool windows, custom editors,
-themes, file icons and languages. They run as sandboxed WebAssembly components;
-themes, icon themes and languages need no code at all.
-
-Install them from Settings › Plugins, or start your own with
-`openidea-plugin new` — see [Writing OpenIDEA plugins](https://openidea.sh/en/plugins) and
-the [official plugins](plugins/official). The plugin API is still a preview.
-
-## Community
-
-- [Discord](https://discord.gg/AsZqMgxZm) — questions, feedback and release news.
-- WeChat group — scan to join:
-
-  <img src=".github/assets/wechat-group-5.png" alt="WeChat group QR code" width="200">
-
-- Contributing: see [CONTRIBUTING.md](CONTRIBUTING.md) and the [contributor docs](https://openidea.sh/en/contribute/setup).
+```sh
+git remote add upstream https://github.com/l0ng-ai/openidea.git   # once
+git fetch upstream
+git rebase upstream/main
+pnpm vitest run src/features/ade-shell src/ui/icons.test.tsx src/workbench/TitleBar.test.tsx
+```
 
 ## License
 
-[Apache 2.0](LICENSE). Bundled third-party assets are listed in [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md).
+[Apache 2.0](LICENSE), like OpenIDEA. PromenADE is based on OpenIDEA by its contributors (see
+[NOTICE](NOTICE)); bundled third-party assets are listed in
+[THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
 
-<sub>Not affiliated with JetBrains. IntelliJ IDEA is a trademark of JetBrains s.r.o.</sub>
+<sub>Not affiliated with OpenIDEA or JetBrains. IntelliJ IDEA is a trademark of JetBrains s.r.o.</sub>

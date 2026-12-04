@@ -4,6 +4,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest
 import { render } from "@testing-library/react";
 import { activateFeatures } from "@/features";
 import { useContributions } from "@/workbench/contributions";
+import { DOCK_ICONS } from "@/features/ade-shell/dockIcons";
 import {
   Icon,
   ICON_NAMES,
@@ -56,6 +57,8 @@ describe("tool window icons", () => {
       ...[...useContributions.getState().toolWindows.values()].map((w) => w.icon),
       ...ICON_NAMES.filter((n) => n.startsWith("toolwindow-")),
     ]);
+    // PromenADE: the dock shows integrations with their official coloured icon.
+    for (const name of Object.values(DOCK_ICONS)) names.delete(name);
     for (const name of names) {
       for (const size of [16, 20]) {
         const html = iconMarkup(name, size) ?? "";

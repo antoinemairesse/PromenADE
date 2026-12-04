@@ -62,6 +62,8 @@ import { activate as ssh } from "./ssh";
 import { activate as lspMessages } from "./lsp-messages";
 import { activate as remoteDev } from "./remote-dev";
 import { activate as whatsNew } from "./whats-new";
+// PromenADE
+import { activate as adeShell, keepFeature } from "./ade-shell";
 
 type Activate = () => void | (() => void);
 
@@ -124,6 +126,7 @@ const features: Array<[string, Activate]> = [
   ["ssh", ssh],
   ["lsp-messages", lspMessages],
   ["remote-dev", remoteDev],
+  ["ade-shell", adeShell],
 ];
 
 function activateAll(what: string, list: Array<[string, Activate]>): () => void {
@@ -140,5 +143,8 @@ function activateAll(what: string, list: Array<[string, Activate]>): () => void 
 }
 
 export function activateFeatures(): () => void {
-  return activateAll("feature", features);
+  return activateAll(
+    "feature",
+    features.filter(([name]) => keepFeature(name)),
+  );
 }

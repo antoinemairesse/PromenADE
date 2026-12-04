@@ -1,0 +1,44 @@
+/*
+ * PromenADE dock: the tool window stripes styled like a desktop dock. Larger buttons, icons
+ * keep their own colours, and an open tool window is marked by a dot on the outer edge instead
+ * of a filled button. Targets the stripes' stable data attributes (ToolWindows.tsx), so the
+ * upstream CSS module stays untouched. `:root` raises specificity above the module's classes.
+ */
+:root [data-stripe-side] {
+  --stripe-icon-button: 36px;
+  --stripe-gap: var(--space-1-5);
+}
+
+:root [data-stripe-button] {
+  border-radius: var(--radius-popup);
+}
+
+:root [data-stripe-button][aria-pressed="true"],
+:root [data-stripe-button][aria-pressed="true"]:hover {
+  background: var(--bg-stripe-hover);
+  color: var(--fg-emphasis);
+}
+
+:root [data-stripe-button][aria-pressed="true"]::after {
+  content: "";
+  position: absolute;
+  top: calc(50% - 2px);
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+:root [data-tooltip-stripe="left"][aria-pressed="true"]::after {
+  left: -4px;
+}
+
+:root [data-tooltip-stripe="right"][aria-pressed="true"]::after {
+  right: -4px;
+}
+
+@media (forced-colors: active) {
+  :root [data-stripe-button][aria-pressed="true"]::after {
+    background: Highlight;
+  }
+}
