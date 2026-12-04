@@ -12673,5 +12673,11 @@
   "Test mode: on": "测试模式：开",
   "Show the test's code": "显示测试代码",
   "Test Mode": "测试模式",
-  "Shows each test of a test file as the one line saying what it checks; click a line to see the test's code.": "将测试文件中的每个测试显示为说明其检查内容的一行；点击该行查看测试代码。"
+  "Shows each test of a test file as the one line saying what it checks; click a line to see the test's code.": "将测试文件中的每个测试显示为说明其检查内容的一行；点击该行查看测试代码。",
+  "No Claude session open": "没有打开的 Claude 会话",
+  "Claude sessions": "Claude 会话",
+  "{percent}% · resets in {resetIn}": "{percent}% · {resetIn} 后重置",
+  "Claude reports its usage once a session has answered.": "会话回复后，Claude 会报告其用量。",
+  "Sessions ({count})": "会话（{count}）",
+  "Claude Usage": "Claude 用量"
 }

@@ -5778,5 +5778,11 @@
   "Test mode: on": "Test mode: on",
   "Show the test's code": "Show the test's code",
   "Test Mode": "Test Mode",
-  "Shows each test of a test file as the one line saying what it checks; click a line to see the test's code.": "Shows each test of a test file as the one line saying what it checks; click a line to see the test's code."
+  "Shows each test of a test file as the one line saying what it checks; click a line to see the test's code.": "Shows each test of a test file as the one line saying what it checks; click a line to see the test's code.",
+  "No Claude session open": "No Claude session open",
+  "Claude sessions": "Claude sessions",
+  "{percent}% · resets in {resetIn}": "{percent}% · resets in {resetIn}",
+  "Claude reports its usage once a session has answered.": "Claude reports its usage once a session has answered.",
+  "Sessions ({count})": "Sessions ({count})",
+  "Claude Usage": "Claude Usage"
 }

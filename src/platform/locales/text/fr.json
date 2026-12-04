@@ -6033,5 +6033,11 @@
   "Show the test's code": "Afficher le code du test",
   "Test Mode": "Mode test",
   "Shows each test of a test file as the one line saying what it checks; click a line to see the test's code.": "Affiche chaque test d'un fichier de test comme la ligne qui dit ce qu'il vérifie ; cliquez sur une ligne pour voir le code du test.",
-  "1 line": "1 ligne"
+  "1 line": "1 ligne",
+  "No Claude session open": "Aucune session Claude ouverte",
+  "Claude sessions": "Sessions Claude",
+  "{percent}% · resets in {resetIn}": "{percent} % · réinitialisé dans {resetIn}",
+  "Claude reports its usage once a session has answered.": "Claude indique son usage dès qu'une session a répondu.",
+  "Sessions ({count})": "Sessions ({count})",
+  "Claude Usage": "Usage Claude"
 }

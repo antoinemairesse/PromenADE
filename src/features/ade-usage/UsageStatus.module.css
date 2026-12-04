@@ -1,0 +1,124 @@
+.item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 100%;
+  padding: 0 6px;
+  border: 0;
+  border-radius: var(--radius-small);
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.item:hover {
+  background: var(--bg-hover);
+}
+.item[data-level="warning"] {
+  color: var(--warning);
+}
+.item[data-level="critical"] {
+  color: var(--danger);
+}
+.claude {
+  color: var(--fg-secondary);
+}
+
+.popover {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  width: 360px;
+  padding: 10px 12px;
+  font-size: var(--fs-small);
+}
+.heading {
+  font-weight: 600;
+}
+.muted {
+  color: var(--fg-muted);
+}
+
+.limit {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  --level: var(--accent);
+}
+.limit[data-level="warning"] {
+  --level: var(--warning);
+}
+.limit[data-level="critical"] {
+  --level: var(--danger);
+}
+.limitText {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-2);
+  white-space: nowrap;
+}
+.bar {
+  height: 6px;
+  border-radius: 3px;
+  background: var(--bg-hover);
+  overflow: hidden;
+}
+.fill {
+  height: 100%;
+  border-radius: 3px;
+  background: var(--level);
+}
+
+.sessions {
+  display: flex;
+  flex-direction: column;
+  margin: 0 -6px;
+  padding: 0;
+  list-style: none;
+}
+.session {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  height: var(--h-row);
+  padding: 0 6px;
+  border: 0;
+  border-radius: var(--radius-row);
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.session:hover {
+  background: var(--bg-hover);
+}
+.title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--fg-muted);
+}
+.dot[data-status="running"],
+.dot[data-status="starting"] {
+  background: var(--accent);
+}
+.dot[data-status="needsInput"],
+.dot[data-status="limited"] {
+  background: var(--warning);
+}
+.dot[data-status="failed"] {
+  background: var(--danger);
+}
+.dot[data-status="ready"] {
+  background: var(--success);
+}

@@ -9,6 +9,7 @@ import { activate as comment } from "@/features/ade-comment";
 import { activate as mcp } from "@/features/ade-mcp";
 import { activate as review } from "@/features/ade-review";
 import { activate as tests } from "@/features/ade-tests";
+import { activate as usage } from "@/features/ade-usage";
 import { installDockIcons } from "./dockIcons";
 
 export { keepFeature } from "./profile";
@@ -19,6 +20,7 @@ const FEATURES: Array<[string, () => void | (() => void)]> = [
   ["ade-comment", comment],
   ["ade-mcp", mcp],
   ["ade-tests", tests],
+  ["ade-usage", usage],
 ];
 
 export function activate(): () => void {

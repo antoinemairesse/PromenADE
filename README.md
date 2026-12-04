@@ -41,7 +41,7 @@ Python (Django), a self-hosted GitLab and Claude Code.
 | **Viewed files**: a file marked viewed stays viewed until a new commit changes it, as in a GitLab merge request                                                                                                | Available |
 | **AI review**: Review with AI asks the agent for a review plan with files sorted by risk, trivial files folded, and short explanations inserted between the lines of code                                      | Available |
 | **Test mode**: each test body is shown as one line saying what the test checks                                                                                                                                 | Available |
-| **Claude sessions**: sessions window and 5-hour / weekly usage always visible                                                                                                                                  | Planned   |
+| **Claude sessions**: Claude's 5-hour and weekly usage in the status bar, with the open sessions one click away                                                                                                 | Available |
 | **GitLab**: issues, merge requests and their comments                                                                                                                                                          | Planned   |
 | **The agent drives the IDE over MCP**: `show_review_plan`, `annotate_code`, `clear_annotations`, `show_tasks`, `update_task`                                                                                   | Available |
 
