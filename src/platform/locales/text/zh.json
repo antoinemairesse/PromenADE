@@ -12698,5 +12698,8 @@
   "Let Agents Use the IDE?": "允许代理使用 IDE？",
   "The IDE's MCP server is off, so the agent cannot show its review here (the plan of the files, the notes in the code). Turn it on? It only listens on this computer.": "IDE 的 MCP 服务器已关闭，因此代理无法在此显示审查（文件计划、代码中的注释）。要开启吗？它只在本机监听。",
   "Turn On": "开启",
-  "The IDE's MCP server is off: the AI review can't show up here.": "IDE 的 MCP 服务器已关闭：AI 审查无法显示在此处。"
+  "The IDE's MCP server is off: the AI review can't show up here.": "IDE 的 MCP 服务器已关闭：AI 审查无法显示在此处。",
+  "Full View": "完整视图",
+  "Simple View": "简洁视图",
+  "Shows only what is used every day: files, Git, the review and the agents on one bar, Claude's usage, the project and branch.": "只显示每天使用的内容：文件、Git、审查和代理在同一侧栏，Claude 用量，项目和分支。"
 }
