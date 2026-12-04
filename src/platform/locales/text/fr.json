@@ -5979,5 +5979,15 @@
   "No changes against the target branch": "Aucun changement par rapport à la branche cible",
   "Target Branch (now {current})": "Branche cible (actuelle : {current})",
   "Target Branch": "Branche cible",
-  "No other branch in this repository": "Aucune autre branche dans ce dépôt"
+  "No other branch in this repository": "Aucune autre branche dans ce dépôt",
+  "Comment for Agent…": "Commenter pour l'agent…",
+  "Sends a comment on the selected code to the agent session working on this file.": "Envoie un commentaire sur le code sélectionné à la session d'agent qui travaille sur ce fichier.",
+  "No agent session works on this file": "Aucune session d'agent ne travaille sur ce fichier",
+  "Start an agent task in this folder to send it comments.": "Lancez une tâche d'agent dans ce dossier pour lui envoyer des commentaires.",
+  "Comment for {title}": "Commentaire pour {title}",
+  "Line {from}": "Ligne {from}",
+  "Lines {from}–{to}": "Lignes {from}–{to}",
+  "What should the agent change here?": "Que doit changer l'agent ici ?",
+  "The comment could not be sent": "Impossible d'envoyer le commentaire",
+  "Comment sent to {title}": "Commentaire envoyé à {title}"
 }

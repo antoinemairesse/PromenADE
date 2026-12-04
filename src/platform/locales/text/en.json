@@ -5720,5 +5720,16 @@
   "No changes against the target branch": "No changes against the target branch",
   "Target Branch (now {current})": "Target Branch (now {current})",
   "Target Branch": "Target Branch",
-  "No other branch in this repository": "No other branch in this repository"
+  "No other branch in this repository": "No other branch in this repository",
+  "Comment for Agent…": "Comment for Agent…",
+  "Sends a comment on the selected code to the agent session working on this file.": "Sends a comment on the selected code to the agent session working on this file.",
+  "No agent session works on this file": "No agent session works on this file",
+  "Start an agent task in this folder to send it comments.": "Start an agent task in this folder to send it comments.",
+  "Comment for {title}": "Comment for {title}",
+  "Line {from}": "Line {from}",
+  "Lines {from}–{to}": "Lines {from}–{to}",
+  "What should the agent change here?": "What should the agent change here?",
+  "The comment could not be sent": "The comment could not be sent",
+  "Comment sent to {title}": "Comment sent to {title}",
+  "Send": "Send"
 }

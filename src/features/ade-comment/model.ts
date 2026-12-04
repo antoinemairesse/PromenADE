@@ -1,0 +1,66 @@
+/**
+ * Review comments sent to an agent: which session gets a comment on a file, and the message
+ * it receives. Pure, so it is tested without the IDE.
+ */
+import type { AgentTask } from "@/bindings";
+
+/** `path` with `/` separators, no trailing separator and a lower-case Windows drive letter. */
+const normalize = (path: string) =>
+  path
+    .replace(/\\/g, "/")
+    .replace(/\/+$/, "")
+    .replace(/^([A-Za-z]):/, (_m, d: string) => `${d.toLowerCase()}:`);
+
+/** `path` relative to `dir`, or null when it is not inside it. */
+export function relativeTo(dir: string, path: string): string | null {
+  const d = normalize(dir);
+  const p = normalize(path);
+  return p.startsWith(`${d}/`) ? p.slice(d.length + 1) : null;
+}
+
+type Session = Pick<AgentTask, "id" | "title" | "status" | "cwd" | "updatedMs">;
+
+/**
+ * The session a comment on `path` goes to: one working in the folder that holds the file (the
+ * innermost, so a worktree's own session wins over one at the project root), the most recently
+ * active first. Archived sessions are left out.
+ */
+export function sessionFor<T extends Session>(tasks: Iterable<T>, path: string): T | null {
+  let best: T | null = null;
+  let bestDepth = -1;
+  for (const task of tasks) {
+    if (task.status === "archived") continue;
+    const rel = relativeTo(task.cwd, path);
+    if (rel === null) continue;
+    const depth = normalize(task.cwd).length;
+    if (depth > bestDepth || (depth === bestDepth && (task.updatedMs ?? 0) > (best?.updatedMs ?? 0))) {
+      best = task;
+      bestDepth = depth;
+    }
+  }
+  return best;
+}
+
+export interface CommentTarget {
+  /** The file, relative to the session's folder. */
+  rel: string;
+  /** 1-based first and last lines. */
+  from: number;
+  to: number;
+  /** The commented code. */
+  code: string;
+}
+
+const MAX_CODE_LINES = 40;
+
+/** The message a session receives for a review comment. */
+export function commentMessage(target: CommentTarget, comment: string): string {
+  const where = target.from === target.to ? `line ${target.from}` : `lines ${target.from}-${target.to}`;
+  const lines = target.code.split(/\r?\n/);
+  const code =
+    lines.length > MAX_CODE_LINES
+      ? [...lines.slice(0, MAX_CODE_LINES), `… (${lines.length - MAX_CODE_LINES} more lines)`].join("\n")
+      : target.code;
+  const fence = code.includes("```") ? "````" : "```";
+  return [`Review comment on \`${target.rel}\` ${where}:`, "", fence, code, fence, "", comment.trim()].join("\n");
+}

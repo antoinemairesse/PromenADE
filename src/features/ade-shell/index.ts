@@ -5,13 +5,17 @@
  * features, so upstream's feature list needs no entry for each of them.
  */
 import "./dock.css";
+import { activate as comment } from "@/features/ade-comment";
 import { activate as review } from "@/features/ade-review";
 import { installDockIcons } from "./dockIcons";
 
 export { keepFeature } from "./profile";
 
 /** PromenADE's own features, in activation order. */
-const FEATURES: Array<[string, () => void | (() => void)]> = [["ade-review", review]];
+const FEATURES: Array<[string, () => void | (() => void)]> = [
+  ["ade-review", review],
+  ["ade-comment", comment],
+];
 
 export function activate(): () => void {
   const disposers = [installDockIcons()];

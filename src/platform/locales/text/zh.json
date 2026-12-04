@@ -12622,5 +12622,15 @@
   "No changes against the target branch": "相对目标分支没有更改",
   "Target Branch (now {current})": "目标分支（当前：{current}）",
   "Target Branch": "目标分支",
-  "No other branch in this repository": "此仓库中没有其他分支"
+  "No other branch in this repository": "此仓库中没有其他分支",
+  "Comment for Agent…": "给代理发表评论…",
+  "Sends a comment on the selected code to the agent session working on this file.": "将对所选代码的评论发送给处理此文件的代理会话。",
+  "No agent session works on this file": "没有代理会话在处理此文件",
+  "Start an agent task in this folder to send it comments.": "在此文件夹中启动代理任务以向其发送评论。",
+  "Comment for {title}": "给 {title} 的评论",
+  "Line {from}": "第 {from} 行",
+  "Lines {from}–{to}": "第 {from}–{to} 行",
+  "What should the agent change here?": "代理应在此处更改什么？",
+  "The comment could not be sent": "无法发送评论",
+  "Comment sent to {title}": "评论已发送给 {title}"
 }
