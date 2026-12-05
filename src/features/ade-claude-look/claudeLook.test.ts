@@ -31,10 +31,13 @@ const selectors = (text: string) =>
     .filter((sel) => sel && !sel.startsWith("@"));
 
 describe("Claude look", () => {
-  it("only touches the session view and the popups opened from it", () => {
+  it("only touches the session view, the New Agent Task page and the popups opened from them", () => {
     const view = selectors(read("claudeLook.css")).flatMap(parts);
     expect(view.length).toBeGreaterThan(10);
-    for (const sel of view) expect(sel.startsWith('div[class*="_session_"]')).toBe(true);
+    for (const sel of view)
+      expect(sel).toMatch(
+        /^(div\[class\*="_session_"\]|div\[class\*="_home_"\]|:is\(div\[class\*="_session_"\], div\[class\*="_home_"\]\))/,
+      );
     for (const sel of selectors(read("claudePopups.css")).flatMap(parts))
       expect(sel.startsWith("[data-claude-popup]")).toBe(true);
   });
