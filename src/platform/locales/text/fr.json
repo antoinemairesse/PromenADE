@@ -6071,5 +6071,19 @@
   "Show the Full IDE": "Afficher l'IDE complet",
   "Switch to the Simple View": "Passer à la vue simplifiée",
   "More actions for {title}": "Plus d'actions pour {title}",
-  "Search sessions": "Rechercher dans les sessions"
+  "Search sessions": "Rechercher dans les sessions",
+  "Merge requests": "Merge requests",
+  "This project has no GitLab remote.": "Ce projet n'a pas de remote GitLab.",
+  "Sign in with glab auth login --hostname {host}, then refresh.": "Connectez-vous avec glab auth login --hostname {host}, puis actualisez.",
+  "No open merge request": "Aucune merge request ouverte",
+  "No open issue": "Aucune issue ouverte",
+  "Draft": "Brouillon",
+  "PromenADE talks to GitLab through glab, the GitLab CLI. Install it, then sign in:": "PromenADE passe par glab, la CLI de GitLab. Installez-la, puis connectez-vous :",
+  "No description": "Aucune description",
+  "No comment yet": "Aucun commentaire",
+  "Comment…": "Commenter…",
+  "Comment (Ctrl+Enter)": "Commenter (Ctrl+Entrée)",
+  "GitLab": "GitLab",
+  "Refresh GitLab": "Actualiser GitLab",
+  "Reloads the project's open merge requests and issues from its GitLab instance.": "Recharge les merge requests et issues ouvertes du projet depuis son instance GitLab."
 }

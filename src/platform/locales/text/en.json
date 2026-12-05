@@ -5816,5 +5816,19 @@
   "Switch to the Simple View": "Switch to the Simple View",
   "More actions for {title}": "More actions for {title}",
   "Search sessions": "Search sessions",
-  "Filter sessions": "Filter sessions"
+  "Filter sessions": "Filter sessions",
+  "Merge requests": "Merge requests",
+  "This project has no GitLab remote.": "This project has no GitLab remote.",
+  "Sign in with glab auth login --hostname {host}, then refresh.": "Sign in with glab auth login --hostname {host}, then refresh.",
+  "No open merge request": "No open merge request",
+  "No open issue": "No open issue",
+  "Draft": "Draft",
+  "PromenADE talks to GitLab through glab, the GitLab CLI. Install it, then sign in:": "PromenADE talks to GitLab through glab, the GitLab CLI. Install it, then sign in:",
+  "No description": "No description",
+  "No comment yet": "No comment yet",
+  "Comment…": "Comment…",
+  "Comment (Ctrl+Enter)": "Comment (Ctrl+Enter)",
+  "GitLab": "GitLab",
+  "Refresh GitLab": "Refresh GitLab",
+  "Reloads the project's open merge requests and issues from its GitLab instance.": "Reloads the project's open merge requests and issues from its GitLab instance."
 }

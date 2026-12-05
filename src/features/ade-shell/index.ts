@@ -6,6 +6,7 @@
  */
 import "./dock.css";
 import { activate as comment } from "@/features/ade-comment";
+import { activate as gitlab } from "@/features/ade-gitlab";
 import { activate as mcp } from "@/features/ade-mcp";
 import { activate as review } from "@/features/ade-review";
 import { activate as claudeLook } from "@/features/ade-claude-look";
@@ -25,6 +26,7 @@ const FEATURES: Array<[string, () => void | (() => void)]> = [
   ["ade-tests", tests],
   ["ade-usage", usage],
   ["ade-sessions", sessions],
+  ["ade-gitlab", gitlab],
   ["ade-claude-look", claudeLook],
   ["ade-simple", simple],
 ];

@@ -995,6 +995,10 @@ export const commands = {
 	gitCredentialForget: (key: string) => __TAURI_INVOKE<void>("git_credential_forget", { key }),
 	/**  Settings › Git › Saved credentials: `scheme://host` of every saved entry. */
 	gitCredentials: () => __TAURI_INVOKE<string[]>("git_credentials"),
+	/**  A GitLab REST call through `glab api`, in the project's repository; returns the body. */
+	glabApi: (repo: string | null, request: GlabApiRequest) => typedError<string, IdeError>(__TAURI_INVOKE("glab_api", { repo, request })),
+	/**  Whether glab is installed (the GitLab window explains how to set it up otherwise). */
+	glabAvailable: () => typedError<boolean, IdeError>(__TAURI_INVOKE("glab_available")),
 	/**  The resolved dependency tree of a Gradle project for one configuration (Dependency Analyzer). */
 	gradleDependencies: (gradlePath: string, configuration: string, offline: boolean, request: RequestId, buildDir: string | null) => typedError<GradleDependency[], IdeError>(__TAURI_INVOKE("gradle_dependencies", { gradlePath, configuration, offline, request, buildDir })),
 	gradleLinkProjects: (paths: string[]) => typedError<BuildModel, IdeError>(__TAURI_INVOKE("gradle_link_projects", { paths })),
@@ -10412,6 +10416,20 @@ export type GithubSettings = {
 	 *  Empty means automatic (`gh`'s own active account, with no `GH_TOKEN` injected).
 	 */
 	account?: string,
+};
+
+/**  A GitLab REST call through `glab api` (`projects/group%2Frepo/merge_requests`, …). */
+export type GlabApiRequest = {
+	/**  `GET`, `POST`, `PUT`, `DELETE`. */
+	method: string,
+	/**  The path under `/api/v4/`. */
+	endpoint: string,
+	/**  JSON request body, sent on stdin. */
+	body: string | null,
+	/**  Follow the pages; the result is one array of all of them. */
+	paginate: boolean,
+	/**  The instance (`gitlab.example.com`); none: glab's default host. */
+	host?: string | null,
 };
 
 export type GoBuildTags = {

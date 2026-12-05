@@ -12711,5 +12711,19 @@
   "Switch to the Simple View": "切换到简洁视图",
   "More actions for {title}": "{title} 的更多操作",
   "Search sessions": "搜索会话",
-  "Filter sessions": "过滤会话"
+  "Filter sessions": "过滤会话",
+  "Merge requests": "合并请求",
+  "This project has no GitLab remote.": "此项目没有 GitLab 远程仓库。",
+  "Sign in with glab auth login --hostname {host}, then refresh.": "请使用 glab auth login --hostname {host} 登录，然后刷新。",
+  "No open merge request": "没有打开的合并请求",
+  "No open issue": "没有打开的议题",
+  "Draft": "草稿",
+  "PromenADE talks to GitLab through glab, the GitLab CLI. Install it, then sign in:": "PromenADE 通过 GitLab CLI glab 访问 GitLab。请安装后登录：",
+  "No description": "无描述",
+  "No comment yet": "暂无评论",
+  "Comment…": "评论…",
+  "Comment (Ctrl+Enter)": "评论 (Ctrl+Enter)",
+  "GitLab": "GitLab",
+  "Refresh GitLab": "刷新 GitLab",
+  "Reloads the project's open merge requests and issues from its GitLab instance.": "从 GitLab 实例重新加载项目中打开的合并请求和议题。"
 }

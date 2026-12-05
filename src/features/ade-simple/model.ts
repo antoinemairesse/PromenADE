@@ -9,7 +9,14 @@ import { create } from "zustand";
 const STORAGE_KEY = "promenade.simpleView";
 
 /** Tool windows kept on the bar. */
-export const KEPT_TOOL_WINDOWS = ["project", "commit", "git", "review", "promenade.sessions"] as const;
+export const KEPT_TOOL_WINDOWS = [
+  "project",
+  "commit",
+  "git",
+  "review",
+  "promenade.sessions",
+  "promenade.gitlab",
+] as const;
 /** Title bar widgets kept (beside the project widget, which is not a contributed item). */
 export const KEPT_TITLE_ITEMS = ["vcs.branch"] as const;
 
