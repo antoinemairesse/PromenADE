@@ -138,6 +138,26 @@ async fn show_review_plan_resolves_every_file() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn show_review_plan_resolves_the_places_of_risks_and_questions() {
+    let h = Harness::new();
+    let plan = json!({
+        "files": [{"path":"src/a.txt","risk":"high","summary":"core change"}],
+        "risks": [{"text":"Shared state","filePath":"src/a.txt","line":2}, {"text":"No place"}],
+        "questions": [{"text":"Why?","filePath":"src/b.txt"}]
+    });
+    let (_, requests) = h.call("show_review_plan", plan, None).await;
+    let [McpUiRequest::Promenade { args, .. }] = requests.as_slice() else { panic!("{requests:?}") };
+    assert_eq!(args["risks"][0]["filePath"], h.ui_path("src/a.txt"));
+    assert_eq!(args["risks"][0]["line"], 2);
+    assert!(args["risks"][1].get("filePath").is_none());
+    assert_eq!(args["questions"][0]["filePath"], h.ui_path("src/b.txt"));
+
+    let bad = json!({"files": [], "risks": [{"text":"x","filePath":"src/nope.txt"}]});
+    let (result, _) = h.call("show_review_plan", bad, None).await;
+    assert!(result.unwrap_err().contains("src/nope.txt doesn't exist"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn task_tools_pass_their_arguments_through() {
     let h = Harness::new();
     let (result, requests) = h.call("show_tasks", json!({"title":"Fix","tasks":["read","change"]}), Some("ok")).await;
@@ -156,4 +176,6 @@ async fn the_tools_are_listed_with_their_schemas() {
     }
     let plan = tools.iter().find(|t| t.name == "show_review_plan").unwrap();
     assert_eq!(plan.input_schema["properties"]["files"]["items"]["required"], json!(["path", "risk", "summary"]));
+    assert_eq!(plan.input_schema["properties"]["risks"]["items"]["required"], json!(["text"]));
+    assert!(plan.input_schema["properties"]["overview"].is_object());
 }

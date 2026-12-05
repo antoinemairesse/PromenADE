@@ -12,6 +12,8 @@ vi.mock("@/features/ade-review/store", async (original) => ({
 
 import { resetAnnotations, useAnnotations } from "@/features/ade-review/annotations";
 import { clearPlan, usePlan } from "@/features/ade-review/plan";
+import { useLineStats } from "@/features/ade-review/stats";
+import { useReview } from "@/features/ade-review/store";
 import { handleMcpRequest } from "@/features/mcp/requests";
 import { commands } from "@/platform/ipc";
 import { activate } from "./index";
@@ -35,17 +37,45 @@ describe("show_review_plan", () => {
         { path: "/r/c.ts", risk: "high", summary: "session" },
       ],
     });
-    expect(result).toBe("Review plan shown in the Review window: 2 high, 1 trivial.");
+    expect(result.split("\n")[0]).toBe(
+      "Review plan shown on the merge request page and in the Review window: 2 high, 1 trivial.",
+    );
     expect(usePlan.getState().plan).toEqual({
       summary: "Adds login",
+      overview: null,
+      risks: [],
+      questions: [],
       files: [
-        { path: "/r/a.ts", risk: "high", summary: "auth", focus: "token expiry" },
-        { path: "/r/b.ts", risk: "trivial", summary: "rename", focus: null },
-        { path: "/r/c.ts", risk: "high", summary: "session", focus: null },
+        { path: "/r/a.ts", risk: "high", summary: "auth", focus: "token expiry", test: false },
+        { path: "/r/b.ts", risk: "trivial", summary: "rename", focus: null, test: false },
+        { path: "/r/c.ts", risk: "high", summary: "session", focus: null, test: false },
       ],
     });
     expect(mocks.show).toHaveBeenCalledWith("review", false);
     expect(mocks.startReview).toHaveBeenCalled();
+  });
+
+  it("keeps the overview, the risks and questions with their places, and the tests", async () => {
+    await runTool("show_review_plan", {
+      overview: "## How\n```mermaid\ngraph LR; a-->b\n```",
+      risks: [{ text: "Shared state", filePath: "/r/a.ts", line: 4 }, { text: "Slow" }],
+      questions: [{ text: "Why?" }],
+      files: [
+        { path: "/r/a.ts", risk: "high", summary: "auth" },
+        { path: "/r/a.test.ts", risk: "low", summary: "tests", test: true },
+      ],
+    });
+    const plan = usePlan.getState().plan!;
+    expect(plan.overview).toContain("mermaid");
+    expect(plan.risks).toEqual([
+      { text: "Shared state", path: "/r/a.ts", line: 4 },
+      { text: "Slow", path: null, line: null },
+    ]);
+    expect(plan.questions).toEqual([{ text: "Why?", path: null, line: null }]);
+    expect(plan.files[1]!.test).toBe(true);
+    await expect(
+      runTool("show_review_plan", { risks: [{}], files: [{ path: "/r/a.ts", risk: "low", summary: "x" }] }),
+    ).rejects.toThrow("risks[0]: `text`");
   });
 
   it("says which entry is wrong", async () => {
@@ -58,18 +88,64 @@ describe("show_review_plan", () => {
 
 describe("annotations", () => {
   it("adds notes and clears them by file or all", async () => {
-    expect(await runTool("annotate_code", { filePath: "/r/a.ts", line: 3, text: "why" })).toBe(
-      "Note n1 shown above line 3.".replace("n1", useAnnotations.getState().items[0]!.id),
+    expect(await runTool("annotate_code", { filePath: "/r/a.ts", line: 3, text: "why" })).toMatch(
+      /^Note n\d+ shown above line 3\./,
     );
-    await runTool("annotate_code", { filePath: "/r/a.ts", line: 5, endLine: 7, text: "risky", kind: "risk" });
-    await runTool("annotate_code", { filePath: "/r/b.ts", line: 1, text: "?", kind: "question" });
+    await runTool("annotate_code", { filePath: "/r/a.ts", line: 5, endLine: 7, text: "how" });
+    await runTool("annotate_code", { filePath: "/r/b.ts", line: 1, text: "what" });
     expect(useAnnotations.getState().items.map((a) => [a.path, a.line, a.endLine, a.kind])).toEqual([
       ["/r/a.ts", 3, 3, "note"],
-      ["/r/a.ts", 5, 7, "risk"],
-      ["/r/b.ts", 1, 1, "question"],
+      ["/r/a.ts", 5, 7, "note"],
+      ["/r/b.ts", 1, 1, "note"],
     ]);
     expect(await runTool("clear_annotations", { filePath: "/r/a.ts" })).toBe("Removed 2 notes.");
     expect(await runTool("clear_annotations", {})).toBe("Removed 1 note.");
+  });
+
+  it("moves risks and questions to the merge request page, out of the code", async () => {
+    expect(await runTool("annotate_code", { filePath: "/r/a.ts", line: 5, text: "may break", kind: "risk" })).toBe(
+      "The risk is shown on the merge request page (not in the code).",
+    );
+    await runTool("annotate_code", { filePath: "/r/b.ts", line: 1, text: "sure?", kind: "question" });
+    expect(useAnnotations.getState().items).toEqual([]);
+    expect(usePlan.getState().plan?.risks).toEqual([{ text: "may break", path: "/r/a.ts", line: 5 }]);
+    expect(usePlan.getState().plan?.questions).toEqual([{ text: "sure?", path: "/r/b.ts", line: 1 }]);
+  });
+
+  it("answers with the blocks of changes still unexplained", async () => {
+    useReview.setState({
+      status: "ready",
+      base: "b1",
+      root: "/r",
+      files: [
+        { path: "/r/a.ts", rel: "a.ts", kind: "modified", oldRel: null },
+        { path: "/r/b.ts", rel: "b.ts", kind: "modified", oldRel: null },
+      ],
+    });
+    useLineStats.setState({
+      base: "b1",
+      stats: {
+        "/r/a.ts": {
+          added: 5,
+          removed: 0,
+          blocks: [
+            { start: 3, end: 4 },
+            { start: 10, end: 12 },
+          ],
+        },
+        "/r/b.ts": { added: 1, removed: 0, blocks: [{ start: 1, end: 1 }] },
+      },
+    });
+    const plan = await runTool("show_review_plan", { files: [{ path: "/r/a.ts", risk: "high", summary: "x" }] });
+    expect(plan).toContain("- a.ts: lines 3-4, 10-12");
+    expect(plan).toContain("- b.ts: lines 1");
+    const first = await runTool("annotate_code", { filePath: "/r/a.ts", line: 3, endLine: 4, text: "why" });
+    expect(first).toContain("Still unexplained in this file: lines 10-12.");
+    expect(first).toContain("Other files left: b.ts (lines 1).");
+    const second = await runTool("annotate_code", { filePath: "/r/a.ts", line: 11, text: "how" });
+    expect(second).toContain("Every block of this file is explained.");
+    useReview.setState({ status: "idle", base: null, root: null, files: [] });
+    useLineStats.setState({ base: null, stats: {} });
   });
 
   it("rejects a bad range or kind", async () => {

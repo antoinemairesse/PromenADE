@@ -8,12 +8,15 @@ import { activeEditor, registerEditorContribution } from "@/editor/api";
 import { registerActions } from "@/platform/actions";
 import { onIdeEvent } from "@/platform/ipc";
 import { useProject } from "@/platform/project";
-import { registerToolWindow, toolWindowService } from "@/workbench/contributions";
+import { lazyComponent } from "@/ui";
+import { registerEditorKind, registerToolWindow, toolWindowService } from "@/workbench/contributions";
 import { chooseReviewLanguage, reviewWithAi } from "./aiReview";
 import { followLineStats } from "./stats";
 import { annotationEditorExtension } from "./annotations";
 import { reviewEditorExtension } from "./editor";
+import { MERGE_REQUEST_KIND, openMergeRequestPage } from "./mergeRequest";
 import { adjacentFile } from "./model";
+import { groupFiles, usePlan } from "./plan";
 import { openReviewFile, ReviewView } from "./ReviewView";
 import { loadReview, reviewFileAt, startReview, stopReview, useReview } from "./store";
 import { isViewed, setViewed } from "./viewed";
@@ -24,9 +27,11 @@ export const REVIEW_TOOL_WINDOW = "review";
 const RELOAD_DELAY_MS = 400;
 
 function step(direction: 1 | -1) {
-  const { files } = useReview.getState();
+  // The recommended order: the code, the trivial changes, then the tests.
+  const groups = groupFiles(useReview.getState().files, usePlan.getState().plan);
+  const ordered = [...groups.code, ...groups.trivial, ...groups.tests].map((p) => p.file);
   const file = adjacentFile(
-    files.filter((f) => f.kind !== "deleted"),
+    ordered.filter((f) => f.kind !== "deleted"),
     activeEditor()?.ctx.path ?? null,
     direction,
   );
@@ -67,6 +72,12 @@ export function activate(): () => void {
       anchor: "left",
       order: 5,
       component: ReviewView,
+    }),
+    registerEditorKind({
+      kind: MERGE_REQUEST_KIND,
+      component: lazyComponent(() => import("./MergeRequestPage").then((m) => m.MergeRequestPage)),
+      title: () => "Merge Request",
+      icon: () => "toolwindow-pull-requests",
     }),
     registerEditorContribution({ id: "promenade.review", order: 130, extensions: reviewEditorExtension }),
     registerEditorContribution({ id: "promenade.annotations", order: 132, extensions: annotationEditorExtension }),
@@ -112,6 +123,16 @@ export function activate(): () => void {
           stopReview();
           toolWindowService().hide(REVIEW_TOOL_WINDOW);
         },
+      },
+      {
+        id: "promenade.review.mergeRequest",
+        title: "Open Merge Request Page",
+        description: "The AI review as a whole: what the changes do, the risks, the questions and the review order.",
+        category: "Review",
+        icon: "toolwindow-pull-requests",
+        when: "projectOpen",
+        keywords: ["merge request", "overview", "risks", "questions", "review"],
+        run: () => void openMergeRequestPage(),
       },
       {
         id: "promenade.review.nextFile",

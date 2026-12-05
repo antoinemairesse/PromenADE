@@ -61,7 +61,7 @@ function moveAnnotations(lines: ReadonlyMap<string, readonly [number, number]>):
 export const resetAnnotations = () => useAnnotations.setState({ items: [] });
 
 const kindLabel = (kind: AnnotationKind) =>
-  kind === "risk" ? tx("Risk") : kind === "question" ? tx("Question") : tx("Note");
+  kind === "risk" ? tx("Risk") : kind === "question" ? tx("Question") : tx("Explanation");
 
 class AnnotationBlock extends WidgetType {
   constructor(readonly annotation: Annotation) {

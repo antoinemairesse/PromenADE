@@ -3,9 +3,13 @@
  * them): each takes the agent's arguments, paths already resolved to absolute ones, shows its
  * result and returns the text the agent reads back.
  */
-import { ANNOTATION_KINDS, addAnnotation, clearAnnotations } from "@/features/ade-review/annotations";
-import { RISKS, setPlan, type PlanFile } from "@/features/ade-review/plan";
+import { addAnnotation, annotationsOf, clearAnnotations } from "@/features/ade-review/annotations";
+import { describeBlocks, unexplained } from "@/features/ade-review/blocks";
+import { openMergeRequestPage } from "@/features/ade-review/mergeRequest";
+import { samePath } from "@/features/ade-review/model";
+import { RISKS, addPlanPoint, setPlan, type PlanFile, type PlanPoint } from "@/features/ade-review/plan";
 import { REVIEW_TOOL_WINDOW } from "@/features/ade-review";
+import { currentLineStats } from "@/features/ade-review/stats";
 import { startReview, useReview } from "@/features/ade-review/store";
 import { toolWindowService } from "@/workbench/contributions";
 import { asArgs, int, list, oneOf, optInt, optStr, str, type Args } from "./args";
@@ -16,6 +20,35 @@ export const TASKS_TOOL_WINDOW = "promenade.tasks";
 /** Shows a tool window without taking the focus from what the user is doing. */
 const reveal = (id: string) => toolWindowService().show(id, false);
 
+const optList = (args: Args, name: string) => {
+  const value = args[name];
+  return value === undefined || value === null || (Array.isArray(value) && !value.length) ? [] : list(args, name);
+};
+
+function points(args: Args, name: string): PlanPoint[] {
+  return optList(args, name).map((raw, i) => {
+    const p = asArgs(raw);
+    try {
+      return { text: str(p, "text"), path: optStr(p, "filePath"), line: optInt(p, "line") };
+    } catch (e) {
+      throw new Error(`${name}[${i}]: ${e instanceof Error ? e.message : String(e)}`, { cause: e });
+    }
+  });
+}
+
+/** The review's path relative to its root, as the agent names files. */
+const relOf = (path: string) => useReview.getState().files.find((f) => samePath(f.path, path))?.rel ?? path;
+
+/** The blocks of changes still unexplained, by file (absolute path), in the review's files. */
+async function blocksLeft(only?: string): Promise<Array<[string, string]>> {
+  const stats = await currentLineStats();
+  const notes = (path: string) => annotationsOf(path);
+  return Object.entries(stats)
+    .filter(([path]) => !only || samePath(path, only))
+    .map(([path, s]) => [path, describeBlocks(unexplained(s.blocks, notes(path)))] as [string, string])
+    .filter(([, left]) => left !== "");
+}
+
 async function showReviewPlan(args: Args): Promise<string> {
   const files: PlanFile[] = list(args, "files").map((raw, i) => {
     const entry = asArgs(raw);
@@ -25,31 +58,60 @@ async function showReviewPlan(args: Args): Promise<string> {
         risk: oneOf(entry, "risk", RISKS),
         summary: str(entry, "summary"),
         focus: optStr(entry, "focus"),
+        test: entry.test === true,
       };
     } catch (e) {
       throw new Error(`files[${i}]: ${e instanceof Error ? e.message : String(e)}`, { cause: e });
     }
   });
-  setPlan({ summary: optStr(args, "summary"), files });
+  setPlan({
+    summary: optStr(args, "summary"),
+    overview: optStr(args, "overview"),
+    risks: points(args, "risks"),
+    questions: points(args, "questions"),
+    files,
+  });
   reveal(REVIEW_TOOL_WINDOW);
   if (!useReview.getState().active) await startReview();
+  void openMergeRequestPage(false);
   const counts = RISKS.map((r) => [r, files.filter((f) => f.risk === r).length] as const).filter(([, n]) => n);
-  return `Review plan shown in the Review window: ${counts.map(([r, n]) => `${n} ${r}`).join(", ")}.`;
+  const left = await blocksLeft();
+  return [
+    `Review plan shown on the merge request page and in the Review window: ${counts.map(([r, n]) => `${n} ${r}`).join(", ")}.`,
+    left.length
+      ? `Now explain every block of changes with annotate_code, one call per block, without exception:\n${left
+          .map(([path, blocks]) => `- ${relOf(path)}: lines ${blocks}`)
+          .join("\n")}`
+      : "Every block of changes is already explained.",
+  ].join("\n");
 }
 
-function annotateCode(args: Args): string {
+async function annotateCode(args: Args): Promise<string> {
   const path = str(args, "filePath");
   const line = int(args, "line");
   const endLine = optInt(args, "endLine") ?? line;
   if (endLine < line) throw new Error("`endLine` must not be before `line`");
-  const note = addAnnotation({
-    path,
-    line,
-    endLine,
-    text: str(args, "text"),
-    kind: oneOf(args, "kind", ANNOTATION_KINDS, "note"),
-  });
-  return `Note ${note.id} shown above line ${line}.`;
+  const text = str(args, "text");
+  // Risks and questions belong on the merge request page, not between the lines of code.
+  const kind = oneOf(args, "kind", ["note", "risk", "question"] as const, "note");
+  if (kind !== "note") {
+    addPlanPoint(kind, { text, path, line });
+    return `The ${kind} is shown on the merge request page (not in the code).`;
+  }
+  const note = addAnnotation({ path, line, endLine, text, kind: "note" });
+  const left = await blocksLeft(path);
+  const all = await blocksLeft();
+  const here = left.length
+    ? `Still unexplained in this file: lines ${left[0]![1]}.`
+    : "Every block of this file is explained.";
+  const elsewhere = all.filter(([p]) => !samePath(p, path));
+  return [
+    `Note ${note.id} shown above line ${line}.`,
+    here,
+    elsewhere.length ? `Other files left: ${elsewhere.map(([p, b]) => `${relOf(p)} (lines ${b})`).join("; ")}.` : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
 }
 
 function clear(args: Args): string {

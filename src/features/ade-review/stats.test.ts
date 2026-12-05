@@ -32,9 +32,16 @@ describe("countLines", () => {
     ]);
     const s = { ...useReview.getState(), status: "ready", root: "/repo", base: "b", files } as ReviewState;
     expect(await countLines(files, s)).toEqual({
-      "/repo/a.py": { added: 2, removed: 1 },
-      "/repo/new.py": { added: 2, removed: 0 },
-      "/repo/old.py": { added: 0, removed: 3 },
+      "/repo/a.py": {
+        added: 2,
+        removed: 1,
+        blocks: [
+          { start: 2, end: 2 },
+          { start: 3, end: 3 },
+        ],
+      },
+      "/repo/new.py": { added: 2, removed: 0, blocks: [{ start: 1, end: 2 }] },
+      "/repo/old.py": { added: 0, removed: 3, blocks: [] },
     });
     expect(mocks.fsReadTexts).toHaveBeenCalledWith(["/repo/a.py", "/repo/new.py", "/repo/gone.py"]);
   });

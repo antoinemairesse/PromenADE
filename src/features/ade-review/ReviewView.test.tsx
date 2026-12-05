@@ -120,7 +120,7 @@ describe("ReviewView", () => {
       base: "b",
       files: [{ path: "/repo/src/a.ts", rel: "src/a.ts", kind: "modified", oldRel: null }],
     });
-    useLineStats.setState({ base: "b", stats: { "/repo/src/a.ts": { added: 12, removed: 3 } } });
+    useLineStats.setState({ base: "b", stats: { "/repo/src/a.ts": { added: 12, removed: 3, blocks: [] } } });
     addDraft({ path: "/repo/src/a.ts", from: 1, to: 1, code: "x", text: "why?" });
     addDraft({ path: "/repo/src/a.ts", from: 2, to: 2, code: "y", text: "rename" });
     useReviewLanguage.setState({ language: "French" });

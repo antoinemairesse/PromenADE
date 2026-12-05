@@ -2,7 +2,8 @@
  * The Review tool window: the files that changed against the target branch, as the Changes
  * tab of a GitLab merge request lists them. Choosing one opens it in the editor, where its
  * changes are marked. Each file can be marked viewed, as in GitLab. Once an agent has sent its
- * review plan, the files come riskiest first with its summary, the trivial ones folded away.
+ * review plan, the files come in the order it recommends with its summary and how many of their
+ * blocks of changes it explained, the trivial ones folded away; tests always come apart, last.
  */
 import type { ChangeKind } from "@/bindings";
 import { useEffect, useState } from "react";
@@ -23,7 +24,9 @@ import { useJobs } from "@/features/ade-agent/session";
 import { projectDrafts, sendDrafts, useDrafts } from "@/features/ade-comment/drafts";
 import { languageName, useReviewLanguage } from "./aiReview";
 import { useLineStats, type LineStats } from "./stats";
-import { clearPlan, plannedFiles, usePlan, type PlanFile, type PlannedFile, type Risk } from "./plan";
+import { unexplained } from "./blocks";
+import { openMergeRequestPage } from "./mergeRequest";
+import { clearPlan, groupFiles, usePlan, type PlanFile, type PlannedFile, type Risk } from "./plan";
 import styles from "./ReviewView.module.css";
 
 const KIND_COLOR: Record<ChangeKind, string> = {
@@ -36,10 +39,20 @@ const KIND_COLOR: Record<ChangeKind, string> = {
   ignored: "var(--vcs-ignored)",
 };
 
+const questionsLabel = (count: number) => (count === 1 ? tx("1 question") : tx`${count} questions`);
+
 export function openReviewFile(file: ReviewFile): void {
   if (file.kind === "deleted") return;
   void editorService().openFile(file.path);
 }
+
+/** The window is narrow: the level alone, the full label as tooltip. */
+const RISK_SHORT: Record<Risk, () => string> = {
+  high: () => tx("High"),
+  medium: () => tx("Medium"),
+  low: () => tx("Low"),
+  trivial: () => tx("Trivial"),
+};
 
 const RISK_LABEL: Record<Risk, () => string> = {
   high: () => tx("High risk"),
@@ -51,7 +64,8 @@ const RISK_LABEL: Record<Risk, () => string> = {
 function FileRow({
   file,
   entry,
-  notes,
+  step,
+  explained,
   comments,
   stats,
   current,
@@ -60,7 +74,9 @@ function FileRow({
 }: {
   file: ReviewFile;
   entry: PlanFile | null;
-  notes: number;
+  step: number | null;
+  /** Blocks of changes explained, out of all; null when nobody explains this review. */
+  explained: readonly [number, number] | null;
   comments: number;
   stats: LineStats | undefined;
   current: boolean;
@@ -81,6 +97,7 @@ function FileRow({
         data-tooltip={file.rel}
       >
         <span className={styles.line}>
+          {step !== null && <span className={styles.step}>{step}</span>}
           <Icon name={fileIconName(name, file.path)} size={16} />
           <span className={styles.name} style={{ color: KIND_COLOR[file.kind] }}>
             {name}
@@ -102,14 +119,19 @@ function FileRow({
               {stats.removed > 0 && <span className={styles.removed}>−{stats.removed}</span>}
             </span>
           )}
-          {notes > 0 && (
-            <span className={styles.notes} aria-label={tx`${notes} notes`}>
-              {notes}
+          {explained && explained[1] > 0 && (
+            <span
+              className={styles.notes}
+              data-done={explained[0] === explained[1] || undefined}
+              aria-label={tx`${explained[0]}/${explained[1]} explained`}
+              data-tooltip={tx("Blocks of changes explained between the lines")}
+            >
+              {explained[0]}/{explained[1]}
             </span>
           )}
           {entry && entry.risk !== "trivial" && (
-            <span className={styles.risk} data-risk={entry.risk}>
-              {RISK_LABEL[entry.risk]()}
+            <span className={styles.risk} data-risk={entry.risk} data-tooltip={RISK_LABEL[entry.risk]()}>
+              {RISK_SHORT[entry.risk]()}
             </span>
           )}
         </span>
@@ -148,14 +170,20 @@ export function ReviewView() {
     if (shown && isGit && !active) void startReview();
   }, [shown, isGit, active]);
   const [showTrivial, setShowTrivial] = useState(false);
-  const planned = plannedFiles(files, plan);
-  const trivial = planned.filter((p) => p.entry?.risk === "trivial");
+  const groups = groupFiles(files, plan);
+  const trivial = groups.trivial;
+  const explainedOf = (path: string): readonly [number, number] | null => {
+    const blocks = lineStats[path]?.blocks;
+    if (!plan || !blocks) return null;
+    return [blocks.length - unexplained(blocks, annotationsOf(path, notes)).length, blocks.length];
+  };
   const row = (p: PlannedFile) => (
     <FileRow
       key={p.file.rel}
       file={p.file}
       entry={p.entry}
-      notes={annotationsOf(p.file.path, notes).length}
+      step={p.step}
+      explained={explainedOf(p.file.path)}
       comments={drafts.filter((d) => samePath(d.path, p.file.path)).length}
       stats={lineStats[p.file.path]}
       root={root!}
@@ -239,10 +267,24 @@ export function ReviewView() {
                 <IconButton icon="close" title="Clear AI Review" onClick={clearPlan} />
               </div>
               {plan.summary && <p className={styles.planSummary}>{plan.summary}</p>}
+              <button type="button" className={styles.openPage} onClick={() => void openMergeRequestPage()}>
+                <Icon name="toolwindow-pull-requests" size={14} />
+                {tx("Merge request page")}
+                {plan.risks.length > 0 && (
+                  <span className={styles.pageCount} data-kind="risk">
+                    {plan.risks.length === 1 ? tx("1 risk") : tx`${plan.risks.length} risks`}
+                  </span>
+                )}
+                {plan.questions.length > 0 && (
+                  <span className={styles.pageCount} data-kind="question">
+                    {questionsLabel(plan.questions.length)}
+                  </span>
+                )}
+              </button>
             </section>
           )}
           <ul className={styles.list} aria-label={tx("Changed files")}>
-            {planned.filter((p) => p.entry?.risk !== "trivial").map(row)}
+            {groups.code.map(row)}
           </ul>
           {trivial.length > 0 && (
             <>
@@ -260,6 +302,14 @@ export function ReviewView() {
                   {trivial.map(row)}
                 </ul>
               )}
+            </>
+          )}
+          {groups.tests.length > 0 && (
+            <>
+              <div className={styles.group}>{tx`Tests (${groups.tests.length})`}</div>
+              <ul className={styles.list} aria-label={tx("Tests")}>
+                {groups.tests.map(row)}
+              </ul>
             </>
           )}
         </div>

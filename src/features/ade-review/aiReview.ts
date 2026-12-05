@@ -1,7 +1,8 @@
 /**
  * Review with AI (feature 4): asks an agent session to review the branch's changes and show
- * its review in the IDE with PromenADE's MCP tools: a plan of the files sorted by risk
- * (`show_review_plan`) and notes between the lines (`annotate_code`). The session working on
+ * its review in the IDE with PromenADE's MCP tools: the merge request page with an overview,
+ * the risks, the questions and the files in review order (`show_review_plan`), then an
+ * explanation above every block of changes (`annotate_code`). The session working on
  * the changes reviews them, else one the user picks or a new one; the user stays where they
  * are while the Review window shows the progress. The review is written in the language the
  * user chose (English by default).
@@ -78,8 +79,13 @@ export function reviewPrompt(target: string, files: readonly ReviewFile[], langu
     "",
     "Show your review in the IDE with the tools of the `openidea` MCP server:",
     "1. Read every change (`git diff $(git merge-base HEAD " + target + ")` and the new files).",
-    "2. Call `clear_annotations`, then `show_review_plan` with every file: its risk (high: logic, security or data that can break; trivial: renames, formatting, generated code), what changed in one line, and what to check closely when it matters; plus what the changes do overall.",
-    "3. Call `annotate_code` on the changes that need explaining: why they were made, what can break (kind `risk`), what you want me to confirm (kind `question`). A few sentences each, on the riskiest files first, 10 notes at most.",
+    "2. Call `clear_annotations`, then `show_review_plan` as the merge request's page:",
+    "   - `summary`: what the merge request does, in one or two sentences;",
+    "   - `overview`: Markdown explaining what changes, why and how the pieces fit together, with a ```mermaid diagram when a flow, a sequence or a data model makes it clearer;",
+    "   - `risks`: what can break (behaviour, security, data, performance), each with its `filePath` and `line` when it is about one place;",
+    "   - `questions`: what you want me to confirm, with their place the same way;",
+    "   - `files`: every changed file in the order to review them (what the others depend on first), with its risk (high: logic, security or data that can break; trivial: renames, formatting, generated code), what changed in one line and what to check closely when it matters; the test files last, with `test: true`.",
+    "3. Explain every block of changes with `annotate_code`, without exception: `show_review_plan` answers with the list of blocks, and each `annotate_code` answers with the blocks still left. One note per block, right above it, saying what it does and why in a few sentences. Risks and questions go in `show_review_plan`, not in these notes.",
     "4. Answer here with the 3 most important points.",
     "",
     `Write the summaries, the notes and your answer in ${language}.`,

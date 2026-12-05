@@ -21,7 +21,8 @@ fn ui_path(call: &Call, raw: &str) -> IdeResult<Value> {
     serde_json::to_value(IpcPath(path)).map_err(|e| IdeError::invalid(e.to_string()))
 }
 
-/// Forwards the call to the window, its `filePath` and `files[].path` resolved.
+/// Forwards the call to the window, its `filePath`, `files[].path` and the `filePath` of
+/// `risks[]` and `questions[]` resolved.
 async fn forward(call: Call) -> IdeResult<Output> {
     call.needs_window()?;
     let mut args = match call.args.clone() {
@@ -40,28 +41,63 @@ async fn forward(call: Call) -> IdeResult<Output> {
             file["path"] = ui_path(&call, &raw)?;
         }
     }
+    for list in ["risks", "questions"] {
+        if let Some(Value::Array(items)) = args.get_mut(list) {
+            for item in items.iter_mut() {
+                if let Some(raw) = item.get("filePath").and_then(Value::as_str).map(str::to_owned) {
+                    item["filePath"] = ui_path(&call, &raw)?;
+                }
+            }
+        }
+    }
     let request = McpUiRequest::Promenade { tool: call.tool.clone(), args: Value::Object(args) };
     let answer = call.ask_value(request).await?;
     Ok(Output::text(answer.unwrap_or_else(|| "Done".into())))
 }
 
+/// A risk or a question about the merge request, optionally tied to a place in the code.
+fn point_schema(what: &str) -> Value {
+    json!({
+        "type": "array",
+        "description": what,
+        "items": {
+            "type": "object",
+            "properties": {
+                "text": { "type": "string", "description": "One to three sentences, plain text" },
+                "filePath": { "type": "string", "description": "Optional: the file it is about, relative to the project root" },
+                "line": { "type": "integer", "description": "Optional: 1-based line in that file" }
+            },
+            "required": ["text"]
+        }
+    })
+}
+
 fn show_review_plan() -> Tool {
     Tool::new(
         "show_review_plan",
-        "Shows the user a review plan of the changes in the IDE's Review window: each changed file
-with a risk level and a one-line summary, the riskiest first, trivial files folded away.
-Call it after reading the changes when the user asks you to review them or to prepare a review;
-it replaces the previous plan. Then use annotate_code to explain the non-obvious changes
-between the lines of code. Paths are relative to the project root.",
+        "Shows the user your review of the changes in the IDE, as a merge request page: an overview
+of what the merge request does (Markdown, with Mermaid diagrams when a flow, a sequence or a
+data model makes it clearer), the risks and the questions for the author, and the files in the
+order you recommend reviewing them, each with a risk level and a one-line summary. Tests come
+last, apart (`test: true`). Call it after reading the changes when the user asks you to review
+them; it replaces the previous plan. Its answer lists every block of changes; then explain each
+one with annotate_code, without exception. Paths are relative to the project root.",
         forward,
     )
-    .param(Param::optional("summary", ParamType::String, "What the changes do overall, in 1 to 3 sentences"))
+    .param(Param::optional("summary", ParamType::String, "What the merge request does, in 1 to 3 sentences"))
+    .param(Param::optional(
+        "overview",
+        ParamType::String,
+        "The merge request page's body in Markdown: what changes and why, how the pieces fit, with ```mermaid diagrams where they help",
+    ))
+    .schema_param("risks", false, point_schema("What can break: behaviour, security, data, performance"))
+    .schema_param("questions", false, point_schema("What you want the author to confirm or explain"))
     .schema_param(
         "files",
         true,
         json!({
             "type": "array",
-            "description": "Every changed file worth listing",
+            "description": "Every changed file, in the order to review them: what the rest depends on first, tests last",
             "items": {
                 "type": "object",
                 "properties": {
@@ -72,7 +108,8 @@ between the lines of code. Paths are relative to the project root.",
                         "description": "high: logic that can break behaviour, security, data; trivial: renames, formatting, generated code"
                     },
                     "summary": { "type": "string", "description": "What changed in this file and why, in one line" },
-                    "focus": { "type": "string", "description": "Optional: what the reviewer should check closely" }
+                    "focus": { "type": "string", "description": "Optional: what the reviewer should check closely" },
+                    "test": { "type": "boolean", "description": "True for test files: they are listed apart, after the code" }
                 },
                 "required": ["path", "risk", "summary"]
             }
@@ -83,25 +120,17 @@ between the lines of code. Paths are relative to the project root.",
 fn annotate_code() -> Tool {
     Tool::new(
         "annotate_code",
-        "Shows a short note between the lines of a file in the IDE editor, right above the given
-lines, as a reviewer's explanation: why a change was made, a risk, or what to check. Keep it
-to a few sentences of plain text. Notes stay until clear_annotations removes them; the user
-sees them while reading the code. Returns the note's id.",
+        "Explains one block of changes between the lines of a file in the IDE editor, right above
+it: what the block does and why, in a few sentences of plain text. Every block of changes gets
+one, without exception (show_review_plan's answer lists them); risks and questions belong in
+show_review_plan, not here. Notes stay until clear_annotations removes them. Returns the note's
+id and the file's blocks still unexplained.",
         forward,
     )
     .param(Param::required("filePath", ParamType::String, "Path relative to the project root"))
-    .param(Param::required("line", ParamType::Integer, "1-based first line the note is about"))
-    .param(Param::optional("endLine", ParamType::Integer, "1-based last line the note is about"))
-    .param(Param::required("text", ParamType::String, "The note, in plain text"))
-    .schema_param(
-        "kind",
-        false,
-        json!({
-            "type": "string",
-            "enum": ["note", "risk", "question"],
-            "description": "note (default): an explanation; risk: something that may break; question: something to confirm with the user"
-        }),
-    )
+    .param(Param::required("line", ParamType::Integer, "1-based first line of the block"))
+    .param(Param::optional("endLine", ParamType::Integer, "1-based last line of the block"))
+    .param(Param::required("text", ParamType::String, "The explanation, in plain text"))
 }
 
 fn clear_annotations() -> Tool {
