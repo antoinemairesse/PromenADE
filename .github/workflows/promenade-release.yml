@@ -134,7 +134,7 @@ jobs:
           releaseId: ${{ needs.create-release.outputs.release_id }}
           tagName: ${{ needs.create-release.outputs.tag }}
           args: --target ${{ matrix.target }} --config ${{ runner.temp }}/promenade.conf.json
-          uploadUpdaterJson: false
+          includeUpdaterJson: false
 
   publish:
     permissions:
