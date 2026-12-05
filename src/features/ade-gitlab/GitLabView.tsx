@@ -38,11 +38,21 @@ function useNow(every = 30_000) {
 
 const isMr = (kind: GLKind, _item: GLItem): _item is GLMergeRequest => kind === "mr";
 
+/** What is worth checking again without the user asking. */
+const STALE = new Set(["idle", "noRemote", "noGlab"]);
+
 export function GitLabView() {
   const status = useGitLab((s) => s.status);
   const open = useGitLab((s) => s.open);
   useEffect(() => {
-    if (useGitLab.getState().status === "idle") void refreshGitLab();
+    // Checked again each time the window shows and when the IDE gets the focus back: the
+    // repository may not be open yet at startup, and a remote or glab may be added meanwhile.
+    const check = () => {
+      if (STALE.has(useGitLab.getState().status)) void refreshGitLab();
+    };
+    check();
+    window.addEventListener("focus", check);
+    return () => window.removeEventListener("focus", check);
   }, []);
   return <div className={styles.view}>{open && status === "ready" ? <Detail /> : <Lists />}</div>;
 }

@@ -150,6 +150,25 @@ describe("GitLab window", () => {
     expect(useGitLab.getState().status).toBe("noRemote");
   });
 
+  it("looks for the remote again when the window shows and when the IDE gets the focus back", async () => {
+    // At startup the repository may not be open yet.
+    mocks.vcsRemotes.mockReturnValue(ok([]));
+    await refreshGitLab();
+    expect(useGitLab.getState().status).toBe("noRemote");
+    mocks.vcsRemotes.mockReturnValue(ok([{ name: "origin", url: "git@git.corp.example:team/app.git" }]));
+    render(<GitLabView />);
+    expect(await screen.findByText("Faster review")).toBeTruthy();
+    cleanup();
+
+    mocks.vcsRemotes.mockReturnValue(ok([]));
+    await refreshGitLab();
+    render(<GitLabView />);
+    await waitFor(() => expect(useGitLab.getState().status).toBe("noRemote"));
+    mocks.vcsRemotes.mockReturnValue(ok([{ name: "origin", url: "git@git.corp.example:team/app.git" }]));
+    fireEvent.focus(window);
+    expect(await screen.findByText("Faster review")).toBeTruthy();
+  });
+
   it("opens a merge request with its comments, then posts one", async () => {
     render(<GitLabView />);
     fireEvent.click(await screen.findByText("Faster review"));
