@@ -1,14 +1,13 @@
 /**
- * The GitLab window: the project's open merge requests and issues, one opened with its
- * description and comments, and a box to comment. Talks to the instance through glab.
+ * The GitLab window: the project's open merge requests and issues; a click opens one in an
+ * editor tab (ItemPage). Talks to the instance through glab.
  */
 import { useEffect, useState } from "react";
-import { useMarkupHtml } from "@/editor/lsp/markdown";
 import { tx } from "@/platform/i18n";
-import { openExternalUrl } from "@/platform/openUrl";
 import { Icon } from "@/ui";
-import { comments, reference, type GLKind, type GLMergeRequest, type GLNote } from "./model";
-import { closeItem, openedItem, openItem, postComment, refreshGitLab, showKind, useGitLab, type GLItem } from "./store";
+import { openItemPage } from "./itemTab";
+import { reference, type GLKind, type GLMergeRequest } from "./model";
+import { refreshGitLab, showKind, useGitLab, type GLItem } from "./store";
 import styles from "./GitLabView.module.css";
 
 /** "3h ago" from an ISO date. */
@@ -42,8 +41,6 @@ const isMr = (kind: GLKind, _item: GLItem): _item is GLMergeRequest => kind === 
 const STALE = new Set(["idle", "noRemote", "noGlab"]);
 
 export function GitLabView() {
-  const status = useGitLab((s) => s.status);
-  const open = useGitLab((s) => s.open);
   useEffect(() => {
     // Checked again each time the window shows and when the IDE gets the focus back: the
     // repository may not be open yet at startup, and a remote or glab may be added meanwhile.
@@ -54,7 +51,11 @@ export function GitLabView() {
     window.addEventListener("focus", check);
     return () => window.removeEventListener("focus", check);
   }, []);
-  return <div className={styles.view}>{open && status === "ready" ? <Detail /> : <Lists />}</div>;
+  return (
+    <div className={styles.view}>
+      <Lists />
+    </div>
+  );
 }
 
 function Lists() {
@@ -108,7 +109,11 @@ function Lists() {
           <ul className={styles.list}>
             {list.map((item) => (
               <li key={item.iid}>
-                <button type="button" className={styles.row} onClick={() => void openItem(kind, item.iid)}>
+                <button
+                  type="button"
+                  className={styles.row}
+                  onClick={() => void openItemPage(kind, item.iid, item.title)}
+                >
                   <Icon name={kind === "mr" ? "github-pr-open" : "issue-open"} size={16} />
                   <span className={styles.rowText}>
                     <span className={styles.title}>{item.title}</span>
@@ -137,118 +142,6 @@ function SetUp({ host }: { host: string }) {
     <div className={styles.note}>
       <p>{tx("PromenADE talks to GitLab through glab, the GitLab CLI. Install it, then sign in:")}</p>
       <code className={styles.command}>{`glab auth login --hostname ${host}`}</code>
-    </div>
-  );
-}
-
-function Detail() {
-  const state = useGitLab();
-  const item = openedItem(state);
-  const kind = state.open!.kind;
-  const now = useNow();
-  if (!item) return null;
-  const notes = state.notes === null ? null : comments(state.notes);
-  return (
-    <>
-      <div className={styles.top}>
-        <button type="button" className={styles.iconButton} aria-label={tx("Back")} onClick={closeItem}>
-          <Icon name="arrow-left" size={16} />
-        </button>
-        <span className={styles.ref}>{reference(kind, item.iid)}</span>
-        <span className={styles.spacer} />
-        <button
-          type="button"
-          className={styles.iconButton}
-          aria-label={tx("Open in Browser")}
-          data-tooltip={tx("Open in Browser")}
-          onClick={() => void openExternalUrl(item.web_url)}
-        >
-          <Icon name="external-link" size={16} />
-        </button>
-      </div>
-      <div className={styles.scroll}>
-        <h2 className={styles.heading}>{item.title}</h2>
-        <div className={styles.meta}>
-          {item.author.name} · {since(item.updated_at, now)}
-        </div>
-        {isMr(kind, item) && <div className={styles.branches}>{`${item.source_branch} → ${item.target_branch}`}</div>}
-        <Body text={item.description ?? ""} empty={tx("No description")} />
-        <div className={styles.thread}>
-          {notes === null && <p className={styles.note}>{tx("Loading…")}</p>}
-          {notes?.length === 0 && !state.notesError && <p className={styles.note}>{tx("No comment yet")}</p>}
-          {notes?.map((n) => (
-            <Comment key={n.id} note={n} now={now} />
-          ))}
-          {state.notesError && <p className={styles.error}>{state.notesError}</p>}
-        </div>
-      </div>
-      <CommentBox />
-    </>
-  );
-}
-
-function Comment({ note, now }: { note: GLNote; now: number }) {
-  return (
-    <div className={styles.comment}>
-      <div className={styles.commentHead}>
-        <span className={styles.author}>{note.author.name}</span>
-        <span className={styles.meta}>{since(note.created_at, now)}</span>
-      </div>
-      <Body text={note.body} />
-    </div>
-  );
-}
-
-function Body({ text, empty }: { text: string; empty?: string }) {
-  const html = useMarkupHtml({ kind: "markdown", value: text });
-  if (!text.trim()) return empty ? <p className={styles.empty}>{empty}</p> : null;
-  return (
-    <div
-      className={styles.body}
-      onClick={(e) => {
-        const a = (e.target as HTMLElement).closest("a");
-        if (!a) return;
-        e.preventDefault();
-        const href = a.getAttribute("href") ?? "";
-        if (/^https?:/i.test(href)) void openExternalUrl(href);
-      }}
-      dangerouslySetInnerHTML={{ __html: html }}
-    />
-  );
-}
-
-function CommentBox() {
-  const [text, setText] = useState("");
-  const posting = useGitLab((s) => s.posting);
-  const send = async () => {
-    if (await postComment(text)) setText("");
-  };
-  return (
-    <div className={styles.box}>
-      <textarea
-        className={styles.input}
-        value={text}
-        rows={2}
-        placeholder={tx("Comment…")}
-        aria-label={tx("Comment")}
-        onChange={(e) => setText(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
-            e.preventDefault();
-            void send();
-          }
-        }}
-      />
-      <button
-        type="button"
-        className={styles.send}
-        aria-label={tx("Comment")}
-        data-tooltip={tx("Comment (Ctrl+Enter)")}
-        disabled={posting || !text.trim()}
-        onClick={() => void send()}
-      >
-        <Icon name="arrow-up" size={16} />
-      </button>
     </div>
   );
 }

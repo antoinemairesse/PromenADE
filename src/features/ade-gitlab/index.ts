@@ -1,10 +1,12 @@
 /**
- * GitLab (gitlab.com or a self-hosted instance): the project's merge requests and issues with
- * their comments, in a window of its own, through glab (`glab auth login --hostname …`).
+ * GitLab (gitlab.com or a self-hosted instance): the project's merge requests and issues listed
+ * in a window of their own, each opened in an editor tab with its pipeline, approvals and
+ * threads, through glab (`glab auth login --hostname …`).
  */
 import { registerActions } from "@/platform/actions";
 import { lazyComponent } from "@/ui";
-import { registerToolWindow } from "@/workbench/contributions";
+import { registerEditorKind, registerToolWindow } from "@/workbench/contributions";
+import { GITLAB_ITEM_KIND, itemPageTitle, type ItemPageData } from "./itemTab";
 import { refreshGitLab } from "./store";
 
 export const GITLAB_TOOL_WINDOW = "promenade.gitlab";
@@ -33,6 +35,12 @@ export function activate(): () => void {
     order: 6,
     component: lazyComponent(() => import("./GitLabView").then((m) => m.GitLabView)),
   });
+  const offPage = registerEditorKind({
+    kind: GITLAB_ITEM_KIND,
+    component: lazyComponent(() => import("./ItemPage").then((m) => m.ItemPage)),
+    title: (input) => itemPageTitle(input.data as Partial<ItemPageData>),
+    icon: (input) => ((input.data as Partial<ItemPageData>)?.kind === "issue" ? "issue-open" : "github-pr-open"),
+  });
   const offAction = registerActions([
     {
       id: "promenade.gitlab.refresh",
@@ -46,6 +54,7 @@ export function activate(): () => void {
   ]);
   return () => {
     offWindow();
+    offPage();
     offAction();
     style.remove();
   };

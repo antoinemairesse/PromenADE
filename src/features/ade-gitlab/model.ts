@@ -43,14 +43,6 @@ export interface GLIssue {
   user_notes_count: number;
 }
 
-export interface GLNote {
-  id: number;
-  body: string;
-  author: GLUser;
-  created_at: string;
-  system: boolean;
-}
-
 export type GLKind = "mr" | "issue";
 
 /** Hosts that are not GitLab instances, whatever the path looks like. */
@@ -103,17 +95,6 @@ const listPath = (kind: GLKind) => (kind === "mr" ? "merge_requests" : "issues")
 /** The open merge requests or issues, most recently updated first. */
 export const openItemsPath = (p: GitLabProject, kind: GLKind) =>
   `${projectPath(p)}/${listPath(kind)}?state=opened&order_by=updated_at&sort=desc&per_page=50`;
-
-/** The comments of a merge request or an issue, oldest first. */
-export const notesPath = (p: GitLabProject, kind: GLKind, iid: number) =>
-  `${projectPath(p)}/${listPath(kind)}/${iid}/notes?sort=asc&order_by=created_at&per_page=100`;
-
-/** Where a comment on a merge request or an issue is posted. */
-export const newNotePath = (p: GitLabProject, kind: GLKind, iid: number) =>
-  `${projectPath(p)}/${listPath(kind)}/${iid}/notes`;
-
-/** The comments people wrote: GitLab's system notes ("added 2 commits") left out. */
-export const comments = (notes: readonly GLNote[]) => notes.filter((n) => !n.system);
 
 /** `!12` for a merge request, `#12` for an issue. */
 export const reference = (kind: GLKind, iid: number) => `${kind === "mr" ? "!" : "#"}${iid}`;

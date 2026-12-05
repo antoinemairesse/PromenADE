@@ -10430,6 +10430,8 @@ export type GlabApiRequest = {
 	paginate: boolean,
 	/**  The instance (`gitlab.example.com`); none: glab's default host. */
 	host?: string | null,
+	/**  The body is binary (an uploaded image): it is returned base64-encoded. */
+	binary?: boolean,
 };
 
 export type GoBuildTags = {

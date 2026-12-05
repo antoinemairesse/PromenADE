@@ -14,6 +14,8 @@ use std::process::Command;
 use std::time::Duration;
 
 const GLAB: CliTool = CliTool::new("glab", Decoding::Utf8Lossy);
+/// For binary bodies (an image uploaded to a comment): stdout base64-encoded.
+const GLAB_BINARY: CliTool = CliTool::new("glab", Decoding::Base64);
 const TIMEOUT: Duration = Duration::from_secs(60);
 const METHODS: &[&str] = &["GET", "POST", "PUT", "DELETE"];
 
@@ -32,6 +34,9 @@ pub struct GlabApiRequest {
     /// The instance (`gitlab.example.com`); none: glab's default host.
     #[serde(default)]
     pub host: Option<String>,
+    /// The body is binary (an uploaded image): it is returned base64-encoded.
+    #[serde(default)]
+    pub binary: bool,
 }
 
 /// `glab api` arguments for `req`.
@@ -113,10 +118,13 @@ fn glab(root: &Path, args: &[String]) -> IdeResult<Command> {
 /// Runs `req` in `root`; returns the response body (JSON text).
 pub fn api(root: &Path, req: &GlabApiRequest) -> IdeResult<String> {
     let args = api_args(req)?;
-    let out = GLAB.run_with_input(glab(root, &args)?, req.body.as_deref().map(Input::Threaded), TIMEOUT, None)?;
+    let tool = if req.binary { GLAB_BINARY } else { GLAB };
+    let out = tool.run_with_input(glab(root, &args)?, req.body.as_deref().map(Input::Threaded), TIMEOUT, None)?;
     if !out.success {
-        let message =
-            [out.stderr.trim(), out.stdout.trim()].into_iter().find(|s| !s.is_empty()).unwrap_or("glab failed");
+        // A binary run's stderr is base64 too.
+        let stderr = if req.binary { String::new() } else { out.stderr.trim().to_owned() };
+        let stdout = if req.binary { "" } else { out.stdout.trim() };
+        let message = [stderr.as_str(), stdout].into_iter().find(|s| !s.is_empty()).unwrap_or("glab failed");
         return Err(IdeError::unavailable(message.to_owned()));
     }
     Ok(if req.paginate { join_pages(&out.stdout) } else { out.stdout })
@@ -154,7 +162,14 @@ mod tests {
     use super::*;
 
     fn req(method: &str, endpoint: &str) -> GlabApiRequest {
-        GlabApiRequest { method: method.into(), endpoint: endpoint.into(), body: None, paginate: false, host: None }
+        GlabApiRequest {
+            method: method.into(),
+            endpoint: endpoint.into(),
+            body: None,
+            paginate: false,
+            host: None,
+            binary: false,
+        }
     }
 
     #[test]

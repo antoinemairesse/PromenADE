@@ -29,6 +29,8 @@ pub enum Decoding {
     ToolOutput,
     /// UTF-8, invalid bytes replaced by U+FFFD.
     Utf8Lossy,
+    /// The raw bytes, base64-encoded (binary output: images, archives).
+    Base64,
 }
 
 impl Decoding {
@@ -36,6 +38,10 @@ impl Decoding {
         match self {
             Decoding::ToolOutput => Cow::Owned(crate::output_encoding::decode_tool_output(bytes)),
             Decoding::Utf8Lossy => String::from_utf8_lossy(bytes),
+            Decoding::Base64 => {
+                use base64::Engine as _;
+                Cow::Owned(base64::engine::general_purpose::STANDARD.encode(bytes))
+            }
         }
     }
 }
@@ -315,5 +321,17 @@ impl Lines {
             std::thread::sleep(Duration::from_millis(10));
         };
         Ok(status)
+    }
+}
+
+#[cfg(test)]
+mod decoding_tests {
+    use super::Decoding;
+
+    #[test]
+    fn base64_keeps_binary_bytes() {
+        let png = [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 0xff];
+        assert_eq!(Decoding::Base64.decode(&png), "iVBORw0KGgr/");
+        assert_eq!(Decoding::Utf8Lossy.decode(b"ok"), "ok");
     }
 }

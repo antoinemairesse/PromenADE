@@ -5,26 +5,24 @@ const mocks = vi.hoisted(() => ({
   vcsRemotes: vi.fn(),
   glabAvailable: vi.fn(),
   glabApi: vi.fn(),
+  openInput: vi.fn(),
 }));
+
+vi.mock("@/workbench/contributions", async (original) => {
+  const real = await original<typeof import("@/workbench/contributions")>();
+  const editor = { openInput: mocks.openInput };
+  return { ...real, editorService: () => editor, maybeEditorService: () => editor };
+});
 
 vi.mock("@/platform/ipc", async (original) => {
   const real = await original<typeof import("@/platform/ipc")>();
   return { ...real, commands: { ...real.commands, ...mocks } };
 });
 
-import {
-  comments,
-  gitLabProjectOf,
-  newNotePath,
-  notesPath,
-  openItemsPath,
-  parseGitLabRemote,
-  reference,
-  type GLNote,
-} from "./model";
+import { gitLabProjectOf, openItemsPath, parseGitLabRemote, reference } from "./model";
 import { GitLabView, since } from "./GitLabView";
 import { tanukiCss } from "./index";
-import { openItem, postComment, refreshGitLab, resetGitLab, useGitLab } from "./store";
+import { refreshGitLab, resetGitLab, useGitLab } from "./store";
 
 const ok = <T,>(data: T) => Promise.resolve({ status: "ok" as const, data });
 const user = { name: "Ada", username: "ada" };
@@ -41,14 +39,6 @@ const mr = {
   user_notes_count: 1,
 };
 const issue = { ...mr, iid: 3, title: "Crash on start", labels: [] };
-const note = (id: number, body: string, system = false): GLNote => ({
-  id,
-  body,
-  author: user,
-  created_at: new Date().toISOString(),
-  system,
-});
-
 describe("GitLab remotes", () => {
   it("reads a self-hosted project from HTTPS and SSH remotes", () => {
     expect(parseGitLabRemote("https://git.corp.example/team/sub/app.git")).toEqual({
@@ -91,15 +81,10 @@ describe("GitLab API paths", () => {
     expect(openItemsPath(p, "mr")).toBe(
       "projects/team%2Fapp/merge_requests?state=opened&order_by=updated_at&sort=desc&per_page=50",
     );
-    expect(notesPath(p, "issue", 3)).toMatch(/^projects\/team%2Fapp\/issues\/3\/notes\?sort=asc/);
-    expect(newNotePath(p, "mr", 12)).toBe("projects/team%2Fapp/merge_requests/12/notes");
   });
   it("names merge requests and issues as GitLab does", () => {
     expect(reference("mr", 12)).toBe("!12");
     expect(reference("issue", 3)).toBe("#3");
-  });
-  it("leaves out system notes", () => {
-    expect(comments([note(1, "hi"), note(2, "added 1 commit", true)]).map((n) => n.id)).toEqual([1]);
   });
   it("says how long ago", () => {
     const now = Date.parse("2026-12-05T12:00:00Z");
@@ -115,8 +100,6 @@ describe("GitLab window", () => {
     mocks.vcsRemotes.mockReturnValue(ok([{ name: "origin", url: "git@git.corp.example:team/app.git" }]));
     mocks.glabAvailable.mockReturnValue(ok(true));
     mocks.glabApi.mockImplementation((_repo: unknown, req: { endpoint: string; method: string }) => {
-      if (req.method === "POST") return ok(JSON.stringify(note(9, "LGTM")));
-      if (req.endpoint.includes("/notes")) return ok(JSON.stringify([note(1, "Looks good"), note(2, "pushed", true)]));
       return ok(JSON.stringify(req.endpoint.includes("merge_requests") ? [mr] : [issue]));
     });
   });
@@ -169,33 +152,17 @@ describe("GitLab window", () => {
     expect(await screen.findByText("Faster review")).toBeTruthy();
   });
 
-  it("opens a merge request with its comments, then posts one", async () => {
+  it("opens a merge request in an editor tab, like a file", async () => {
     render(<GitLabView />);
     fireEvent.click(await screen.findByText("Faster review"));
-    expect(await screen.findByText("Looks good")).toBeTruthy();
-    expect(screen.queryByText("pushed")).toBeNull();
-    expect(screen.getByText("feat/fast → main")).toBeTruthy();
-
-    fireEvent.change(screen.getByRole("textbox", { name: "Comment" }), { target: { value: "  LGTM " } });
-    fireEvent.click(screen.getByRole("button", { name: "Comment" }));
-    await waitFor(() => expect(screen.getByText("LGTM")).toBeTruthy());
-    expect(mocks.glabApi).toHaveBeenLastCalledWith(null, {
-      method: "POST",
-      endpoint: "projects/team%2Fapp/merge_requests/12/notes",
-      body: JSON.stringify({ body: "LGTM" }),
-      paginate: false,
-      host: "git.corp.example",
-    });
-  });
-
-  it("keeps the comment when posting fails", async () => {
-    await refreshGitLab();
-    await openItem("issue", 3);
-    mocks.glabApi.mockReturnValueOnce(
-      Promise.resolve({ status: "error", error: { kind: "unavailable", message: "401" } }),
+    expect(mocks.openInput).toHaveBeenCalledWith(
+      {
+        kind: "promenade.gitlab.item",
+        key: "promenade.gitlab.item:mr:12",
+        data: { kind: "mr", iid: 12, title: "Faster review" },
+      },
+      { focus: true },
     );
-    expect(await postComment("hello")).toBe(false);
-    expect(useGitLab.getState().notesError).toBeTruthy();
   });
 });
 
