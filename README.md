@@ -58,8 +58,8 @@ Python (Django), a self-hosted GitLab and Claude Code.
     <td width="50%"><img src=".github/readme/gitlab.png" alt="GitLab window beside a Claude session"><br><sub><b>GitLab</b>: a merge request and its comments beside the session that wrote it.</sub></td>
   </tr>
   <tr>
-    <td width="50%"><img src=".github/readme/test-mode.png" alt="Test mode: each test as one line"><br><sub><b>Test mode</b>: each test reads as one line saying what it checks.</sub></td>
-    <td width="50%"><img src=".github/readme/usage.png" alt="Claude usage ring and its popup"><br><sub><b>Claude usage</b>: the 5-hour ring; a click shows the 5-hour and weekly limits.</sub></td>
+    <td width="50%" valign="top"><img src=".github/readme/test-mode.png" alt="Test mode: each test as one line"><br><sub><b>Test mode</b>: each test reads as one line saying what it checks.</sub></td>
+    <td width="50%" valign="top"><img src=".github/readme/usage.png" alt="Claude usage ring and its popup"><br><sub><b>Claude usage</b>: the 5-hour ring; a click shows the 5-hour and weekly limits.</sub></td>
   </tr>
 </table>
 
