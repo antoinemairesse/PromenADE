@@ -23,6 +23,7 @@ import {
   type GLNote,
 } from "./model";
 import { GitLabView, since } from "./GitLabView";
+import { tanukiCss } from "./index";
 import { openItem, postComment, refreshGitLab, resetGitLab, useGitLab } from "./store";
 
 const ok = <T,>(data: T) => Promise.resolve({ status: "ok" as const, data });
@@ -176,5 +177,14 @@ describe("GitLab window", () => {
     );
     expect(await postComment("hello")).toBe(false);
     expect(useGitLab.getState().notesError).toBeTruthy();
+  });
+});
+
+describe("GitLab window button", () => {
+  it("shows the tanuki in GitLab's orange, only on its own button", () => {
+    const css = tanukiCss();
+    expect(css).toContain('[data-stripe-button="promenade.gitlab"] svg');
+    expect(css).toContain(encodeURIComponent('fill="#FC6D26"'));
+    expect(css).not.toMatch(/^\[data-stripe-button\]/m);
   });
 });
