@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({ openTask: vi.fn() }));
@@ -16,7 +16,8 @@ vi.mock("@/features/agents/store", async (original) => ({
 
 import type { AgentTask } from "@/bindings";
 import { useAgents } from "@/features/agents/store";
-import { ago, listSessions, placeOf, stateOf } from "./model";
+import { EMPTY_ORGANIZE } from "@/features/agents/organize";
+import { ago, foldersOf, listSessions, placeOf, stateOf } from "./model";
 import { SessionsView } from "./SessionsView";
 
 const MIN = 60_000;
@@ -35,7 +36,8 @@ const task = (id: string, over: Partial<AgentTask> = {}) =>
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
-  useAgents.setState({ tasks: new Map(), unread: new Set() });
+  useAgents.setState({ tasks: new Map(), unread: new Set(), organize: EMPTY_ORGANIZE });
+  localStorage.clear();
 });
 
 describe("sessions", () => {
@@ -77,5 +79,53 @@ describe("sessions", () => {
     expect(screen.getByText("Add cart").closest("button")?.getAttribute("aria-current")).toBe("true");
     screen.getByText("Fix login").click();
     expect(mocks.openTask).toHaveBeenCalledWith("a");
+  });
+
+  it("sort the sessions into their folders, the others below; a search hides the folders without a match", () => {
+    const organize = {
+      groups: [
+        { id: "f1", name: "Shop" },
+        { id: "f2", name: "Docs" },
+      ],
+      groupOf: { a: "f1", c: "f1", d: "gone" },
+    };
+    const all = ["a", "b", "c", "d"].map((id) => task(id));
+    const { folders, loose } = foldersOf(all, organize);
+    expect(folders.map((f) => [f.name, f.sessions.map((t) => t.id)])).toEqual([
+      ["Shop", ["a", "c"]],
+      ["Docs", []],
+    ]);
+    expect(loose.map((t) => t.id)).toEqual(["b", "d"]);
+    expect(foldersOf([task("a")], organize, "a").folders.map((f) => f.name)).toEqual(["Shop"]);
+  });
+
+  it("show the folders, fold them, and move a session dropped on one", () => {
+    useAgents.setState({
+      tasks: new Map([
+        ["a", task("a", { title: "Fix login" })],
+        ["b", task("b", { title: "Add cart" })],
+      ]),
+      organize: { groups: [{ id: "f1", name: "Shop" }], groupOf: { a: "f1" }, pinned: [] },
+    });
+    render(<SessionsView />);
+    const folder = screen.getByRole("button", { name: /^Shop/ });
+    expect(screen.getByRole("list", { name: "Shop" }).textContent).toContain("Fix login");
+    fireEvent.click(folder);
+    expect(screen.queryByRole("list", { name: "Shop" })).toBeNull();
+    expect(folder.getAttribute("aria-expanded")).toBe("false");
+
+    const data = new Map<string, string>();
+    const dataTransfer = {
+      types: [] as string[],
+      setData: (k: string, v: string) => {
+        data.set(k, v);
+        dataTransfer.types.push(k);
+      },
+      getData: (k: string) => data.get(k) ?? "",
+    };
+    fireEvent.dragStart(screen.getByText("Add cart"), { dataTransfer });
+    fireEvent.dragOver(folder, { dataTransfer });
+    fireEvent.drop(folder, { dataTransfer });
+    expect(useAgents.getState().organize.groupOf.b).toBe("f1");
   });
 });

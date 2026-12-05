@@ -44,3 +44,48 @@ export function stateOf(task: AgentTask, unread: boolean): SessionState {
   if (task.status === "failed" || task.status === "limited") return "failed";
   return unread ? "unread" : null;
 }
+
+/** A folder of sessions: one of the user's groups (upstream's task groups, shared with the Agents window). */
+export interface Folder {
+  id: string;
+  name: string;
+  sessions: AgentTask[];
+}
+
+/**
+ * The sessions in their folders, in the folders' order, and those in none. While searching
+ * (`query`), folders without a match are left out.
+ */
+export function foldersOf(
+  sessions: readonly AgentTask[],
+  organize: { groups: readonly { id: string; name: string }[]; groupOf: Readonly<Record<string, string>> },
+  query = "",
+): { folders: Folder[]; loose: AgentTask[] } {
+  const known = new Set(organize.groups.map((g) => g.id));
+  const folders = organize.groups.map((g) => ({
+    id: g.id,
+    name: g.name,
+    sessions: sessions.filter((t) => organize.groupOf[t.id] === g.id),
+  }));
+  const loose = sessions.filter((t) => !known.has(organize.groupOf[t.id] ?? ""));
+  return { folders: query.trim() ? folders.filter((f) => f.sessions.length) : folders, loose };
+}
+
+const COLLAPSED_KEY = "promenade.sessions.collapsed";
+
+/** The folders the user closed. */
+export function savedCollapsed(): Set<string> {
+  try {
+    return new Set(JSON.parse(localStorage.getItem(COLLAPSED_KEY) ?? "[]") as string[]);
+  } catch {
+    return new Set();
+  }
+}
+
+export function saveCollapsed(collapsed: ReadonlySet<string>): void {
+  try {
+    localStorage.setItem(COLLAPSED_KEY, JSON.stringify([...collapsed]));
+  } catch {
+    // Storage unavailable: the folders stay as they are for this session.
+  }
+}

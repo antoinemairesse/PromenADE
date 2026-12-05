@@ -158,3 +158,63 @@
   padding: 8px 10px;
   color: var(--fg-muted);
 }
+
+/* Folders: a row like a session's, its sessions indented below. */
+.heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.newFolder {
+  display: inline-flex;
+  align-items: center;
+  gap: 0;
+  height: 22px;
+  padding: 0 5px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--fg-muted);
+  cursor: pointer;
+}
+.newFolder:hover {
+  background: color-mix(in srgb, var(--fg) 10%, transparent);
+  color: var(--fg);
+}
+.folder {
+  margin-bottom: 1px;
+  border-radius: 8px;
+}
+.folder > .item .session {
+  color: var(--fg-muted);
+}
+.folder[data-over],
+.list[data-over] {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  outline: 1px dashed color-mix(in srgb, var(--accent) 60%, transparent);
+  outline-offset: -1px;
+}
+.folderCount {
+  flex: none;
+  margin-right: 6px;
+  color: var(--fg-muted);
+  font-size: 0.85em;
+}
+.item:hover .folderCount,
+.item[data-menu] .folderCount {
+  visibility: hidden;
+}
+.inFolder {
+  margin: 0 0 4px;
+  padding: 0 0 0 14px;
+  list-style: none;
+}
+.folderEmpty {
+  padding: 6px 10px;
+  color: var(--fg-muted);
+  font-size: 0.9em;
+  font-style: italic;
+}
+.session[draggable="true"]:active {
+  cursor: grabbing;
+}

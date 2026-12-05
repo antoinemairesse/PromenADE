@@ -1,18 +1,29 @@
 /**
  * The Sessions window, as Claude desktop's sidebar: "New session" and "Search" on top, then the
- * sessions one line each, the one open in the editor filled, "⋯" for the session's menu.
+ * sessions one line each, the one open in the editor filled, "⋯" for the session's menu. Sessions
+ * can be put in folders (the Agents window's groups): by their menu's "Group" or by dragging them.
  */
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type DragEvent } from "react";
 import type { AgentTask } from "@/bindings";
 import { SESSION_KIND } from "@/features/agents/model";
-import { openTask, useAgents } from "@/features/agents/store";
-import { taskMenu } from "@/features/agents/taskActions";
+import { moveTasksToGroup, openTask, useAgents } from "@/features/agents/store";
+import { groupMenu, taskMenu } from "@/features/agents/taskActions";
 import { executeAction } from "@/platform/actions";
 import { tx } from "@/platform/i18n";
 import { Icon, Menu } from "@/ui";
 import type { EditorInput } from "@/workbench/contributions";
 import { maybeEditorService } from "@/workbench/contributions";
-import { ago, listSessions, placeOf, stateOf, type SessionState } from "./model";
+import {
+  ago,
+  foldersOf,
+  listSessions,
+  placeOf,
+  saveCollapsed,
+  savedCollapsed,
+  stateOf,
+  type Folder,
+  type SessionState,
+} from "./model";
 import styles from "./SessionsView.module.css";
 
 function useNow(every = 30_000) {
@@ -41,6 +52,9 @@ function useOpenSession(): string | null {
   return task;
 }
 
+/** Drag type of a session row; its data is the session's id. */
+const DRAG_TYPE = "application/x-promenade-session";
+
 const STATE_LABELS: Record<NonNullable<SessionState>, () => string> = {
   working: () => tx("Working"),
   waiting: () => tx("Needs input"),
@@ -58,6 +72,11 @@ function SessionRow({ task, open, unread, now }: { task: AgentTask; open: boolea
         type="button"
         className={styles.session}
         aria-current={open || undefined}
+        draggable
+        onDragStart={(e) => {
+          e.dataTransfer.setData(DRAG_TYPE, task.id);
+          e.dataTransfer.effectAllowed = "move";
+        }}
         data-tooltip={`${ago(task.updatedMs ?? task.createdMs, now)} · ${placeOf(task)}`}
         onClick={() => openTask(task.id)}
         onContextMenu={(e) => {
@@ -91,6 +110,108 @@ function SessionRow({ task, open, unread, now }: { task: AgentTask; open: boolea
   );
 }
 
+/** Drop target props: a dragged session lands in `folder` (`null`: out of every folder). */
+function useDrop(folder: string | null) {
+  const [over, setOver] = useState(false);
+  return {
+    over,
+    props: {
+      onDragOver: (e: DragEvent) => {
+        if (!e.dataTransfer.types.includes(DRAG_TYPE)) return;
+        e.preventDefault();
+        e.stopPropagation();
+        setOver(true);
+      },
+      onDragLeave: (e: DragEvent) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOver(false);
+      },
+      onDrop: (e: DragEvent) => {
+        const id = e.dataTransfer.getData(DRAG_TYPE);
+        setOver(false);
+        if (!id) return;
+        e.preventDefault();
+        e.stopPropagation();
+        moveTasksToGroup([id], folder);
+      },
+    },
+  };
+}
+
+interface RowProps {
+  current: string | null;
+  unread: ReadonlySet<string>;
+  now: number;
+}
+
+function FolderItem({
+  folder,
+  open,
+  onToggle,
+  rows,
+}: {
+  folder: Folder;
+  open: boolean;
+  onToggle: () => void;
+  rows: RowProps;
+}) {
+  const [menu, setMenu] = useState(false);
+  const more = useRef<HTMLButtonElement>(null);
+  const drop = useDrop(folder.id);
+  return (
+    <li className={styles.folder} data-over={drop.over || undefined} {...drop.props}>
+      <div className={styles.item} data-menu={menu || undefined}>
+        <button
+          type="button"
+          className={styles.session}
+          aria-expanded={open}
+          onClick={onToggle}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            setMenu(true);
+          }}
+        >
+          <Icon name={open ? "folder-open" : "folder"} size={16} />
+          <span className={styles.title}>{folder.name}</span>
+          <span className={styles.folderCount}>{folder.sessions.length}</span>
+        </button>
+        <button
+          ref={more}
+          type="button"
+          className={styles.more}
+          aria-label={tx`More actions for ${folder.name}`}
+          aria-haspopup="menu"
+          aria-expanded={menu}
+          onClick={() => setMenu((m) => !m)}
+        >
+          <Icon name="more-horizontal" size={16} />
+        </button>
+        <Menu
+          open={menu}
+          anchor={more}
+          placement="bottom-end"
+          onClose={() => setMenu(false)}
+          aria-label={folder.name}
+          items={groupMenu(folder)}
+        />
+      </div>
+      {open && (
+        <ul className={styles.inFolder} aria-label={folder.name}>
+          {folder.sessions.map((t) => (
+            <SessionRow
+              key={t.id}
+              task={t}
+              open={t.id === rows.current}
+              unread={rows.unread.has(t.id)}
+              now={rows.now}
+            />
+          ))}
+          {!folder.sessions.length && <li className={styles.folderEmpty}>{tx("Drag sessions here")}</li>}
+        </ul>
+      )}
+    </li>
+  );
+}
+
 export function SessionsView() {
   const tasks = useAgents((s) => s.tasks);
   const unread = useAgents((s) => s.unread);
@@ -98,7 +219,18 @@ export function SessionsView() {
   const now = useNow();
   const [query, setQuery] = useState("");
   const [searching, setSearching] = useState(false);
+  const organize = useAgents((s) => s.organize);
   const sessions = listSessions(tasks.values(), query);
+  const { folders, loose } = foldersOf(sessions, organize, query);
+  const [collapsed, setCollapsed] = useState(savedCollapsed);
+  const toggle = (id: string) => {
+    const next = new Set(collapsed);
+    if (!next.delete(id)) next.add(id);
+    setCollapsed(next);
+    saveCollapsed(next);
+  };
+  const rows: RowProps = { current, unread, now };
+  const drop = useDrop(null);
 
   return (
     <div className={styles.view}>
@@ -133,9 +265,30 @@ export function SessionsView() {
           </button>
         )}
       </nav>
-      <div className={styles.heading}>{tx("Sessions")}</div>
-      <ul className={styles.list} aria-label={tx("Sessions")}>
-        {sessions.map((t) => (
+      <div className={styles.heading}>
+        {tx("Sessions")}
+        <button
+          type="button"
+          className={styles.newFolder}
+          aria-label={tx("New Folder")}
+          data-tooltip={tx("New Folder")}
+          onClick={() => void executeAction("agents.newTaskGroup")}
+        >
+          <Icon name="folder" size={14} />
+          <Icon name="plus" size={10} />
+        </button>
+      </div>
+      <ul className={styles.list} aria-label={tx("Sessions")} data-over={drop.over || undefined} {...drop.props}>
+        {folders.map((f) => (
+          <FolderItem
+            key={f.id}
+            folder={f}
+            open={!!query.trim() || !collapsed.has(f.id)}
+            onToggle={() => toggle(f.id)}
+            rows={rows}
+          />
+        ))}
+        {loose.map((t) => (
           <SessionRow key={t.id} task={t} open={t.id === current} unread={unread.has(t.id)} now={now} />
         ))}
         {!sessions.length && (
