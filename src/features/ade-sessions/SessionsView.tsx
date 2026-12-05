@@ -1,16 +1,18 @@
 /**
- * The Sessions window, in Claude desktop's style: "New session" on top, then the sessions as two
- * lines (title; when · where), the one open in the editor filled.
+ * The Sessions window, as Claude desktop's sidebar: "New session" and "Search" on top, then the
+ * sessions one line each, the one open in the editor filled, "⋯" for the session's menu.
  */
-import { useEffect, useState } from "react";
-import type { EditorInput } from "@/workbench/contributions";
-import { maybeEditorService } from "@/workbench/contributions";
+import { useEffect, useRef, useState } from "react";
+import type { AgentTask } from "@/bindings";
 import { SESSION_KIND } from "@/features/agents/model";
-import { archiveTask, openTask, useAgents } from "@/features/agents/store";
+import { openTask, useAgents } from "@/features/agents/store";
+import { taskMenu } from "@/features/agents/taskActions";
 import { executeAction } from "@/platform/actions";
 import { tx } from "@/platform/i18n";
-import { Icon } from "@/ui";
-import { ago, listSessions, placeOf, stateOf } from "./model";
+import { Icon, Menu } from "@/ui";
+import type { EditorInput } from "@/workbench/contributions";
+import { maybeEditorService } from "@/workbench/contributions";
+import { ago, listSessions, placeOf, stateOf, type SessionState } from "./model";
 import styles from "./SessionsView.module.css";
 
 function useNow(every = 30_000) {
@@ -39,66 +41,103 @@ function useOpenSession(): string | null {
   return task;
 }
 
+const STATE_LABELS: Record<NonNullable<SessionState>, () => string> = {
+  working: () => tx("Working"),
+  waiting: () => tx("Needs input"),
+  failed: () => tx("Failed"),
+  unread: () => tx("Unread"),
+};
+
+function SessionRow({ task, open, unread, now }: { task: AgentTask; open: boolean; unread: boolean; now: number }) {
+  const [menu, setMenu] = useState(false);
+  const more = useRef<HTMLButtonElement>(null);
+  const state = stateOf(task, unread);
+  return (
+    <li className={styles.item} data-menu={menu || undefined}>
+      <button
+        type="button"
+        className={styles.session}
+        aria-current={open || undefined}
+        data-tooltip={`${ago(task.updatedMs ?? task.createdMs, now)} · ${placeOf(task)}`}
+        onClick={() => openTask(task.id)}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          setMenu(true);
+        }}
+      >
+        <span className={styles.title}>{task.title}</span>
+        {state && <span className={styles.dot} data-state={state} aria-label={STATE_LABELS[state]()} />}
+      </button>
+      <button
+        ref={more}
+        type="button"
+        className={styles.more}
+        aria-label={tx`More actions for ${task.title}`}
+        aria-haspopup="menu"
+        aria-expanded={menu}
+        onClick={() => setMenu((m) => !m)}
+      >
+        <Icon name="more-horizontal" size={16} />
+      </button>
+      <Menu
+        open={menu}
+        anchor={more}
+        placement="bottom-end"
+        onClose={() => setMenu(false)}
+        aria-label={task.title}
+        items={taskMenu([task])}
+      />
+    </li>
+  );
+}
+
 export function SessionsView() {
   const tasks = useAgents((s) => s.tasks);
   const unread = useAgents((s) => s.unread);
   const current = useOpenSession();
   const now = useNow();
   const [query, setQuery] = useState("");
+  const [searching, setSearching] = useState(false);
   const sessions = listSessions(tasks.values(), query);
 
   return (
     <div className={styles.view}>
-      <button type="button" className={styles.newSession} onClick={() => void executeAction("agents.newTask")}>
-        <span className={styles.plus}>
-          <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
-            <path d="M6 1.5v9M1.5 6h9" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
-          </svg>
-        </span>
-        {tx("New Session")}
-      </button>
-      <label className={styles.search}>
-        <Icon name="search" size={14} />
-        <input
-          placeholder={tx("Filter sessions")}
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Escape") setQuery("");
-          }}
-        />
-      </label>
+      <nav className={styles.nav}>
+        <button type="button" className={styles.navItem} onClick={() => void executeAction("agents.newTask")}>
+          <Icon name="plus" size={16} />
+          {tx("New Session")}
+        </button>
+        {searching ? (
+          <label className={styles.search}>
+            <Icon name="search" size={16} />
+            <input
+              // oxlint-disable-next-line jsx-a11y/no-autofocus -- opened by a click on Search, to type at once
+              autoFocus
+              placeholder={tx("Search sessions")}
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              onBlur={() => {
+                if (!query) setSearching(false);
+              }}
+              onKeyDown={(e) => {
+                if (e.key !== "Escape") return;
+                setQuery("");
+                setSearching(false);
+              }}
+            />
+          </label>
+        ) : (
+          <button type="button" className={styles.navItem} onClick={() => setSearching(true)}>
+            <Icon name="search" size={16} />
+            {tx("Search")}
+          </button>
+        )}
+      </nav>
+      <div className={styles.heading}>{tx("Sessions")}</div>
       <ul className={styles.list} aria-label={tx("Sessions")}>
-        {sessions.map((t) => {
-          const state = stateOf(t, unread.has(t.id));
-          return (
-            <li key={t.id} className={styles.item}>
-              <button
-                type="button"
-                className={styles.session}
-                aria-current={t.id === current || undefined}
-                onClick={() => openTask(t.id)}
-              >
-                <span className={styles.title}>{t.title}</span>
-                <span className={styles.meta}>
-                  {state && <span className={styles.dot} data-state={state} />}
-                  {ago(t.updatedMs ?? t.createdMs, now)}
-                  <span className={styles.sep}>·</span>
-                  <span className={styles.place}>{placeOf(t)}</span>
-                </span>
-              </button>
-              <button
-                type="button"
-                className={styles.archive}
-                aria-label={tx`Archive ${t.title}`}
-                data-tooltip={tx("Archive")}
-                onClick={() => void archiveTask(t.id)}
-              >
-                <Icon name="archive" size={14} />
-              </button>
-            </li>
-          );
-        })}
+        {sessions.map((t) => (
+          <SessionRow key={t.id} task={t} open={t.id === current} unread={unread.has(t.id)} now={now} />
+        ))}
         {!sessions.length && (
           <li className={styles.empty}>{query ? tx("No session matches") : tx("No session yet")}</li>
         )}

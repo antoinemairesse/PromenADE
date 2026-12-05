@@ -8,7 +8,12 @@ import { registerToolWindow } from "@/workbench/contributions";
 export const SESSIONS_TOOL_WINDOW = "promenade.sessions";
 
 export function activate(): () => void {
-  return registerToolWindow({
+  // Claude desktop's sidebar has no header: the window is opened and closed from its button.
+  const style = document.createElement("style");
+  style.dataset.adeSessions = "";
+  style.textContent = `[data-toolwindow="${SESSIONS_TOOL_WINDOW}"] > header { display: none; }`;
+  document.head.append(style);
+  const off = registerToolWindow({
     id: SESSIONS_TOOL_WINDOW,
     title: "Sessions",
     icon: "agent-claude",
@@ -16,4 +21,8 @@ export function activate(): () => void {
     order: 4,
     component: lazyComponent(() => import("./SessionsView").then((m) => m.SessionsView)),
   });
+  return () => {
+    off();
+    style.remove();
+  };
 }

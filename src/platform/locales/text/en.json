@@ -722,7 +722,6 @@
   "Import Sessions": "Import Sessions",
   "No sessions from other apps": "No sessions from other apps",
   "Already importing": "Already importing",
-  "Filter sessions": "Filter sessions",
   "Import {count}": "Import {count}",
   "Importing {done} of {total}…": "Importing {done} of {total}…",
   "Fork {count}": "Fork {count}",
@@ -5811,9 +5810,11 @@
   "{h}h ago": "{h}h ago",
   "{d}d ago": "{d}d ago",
   "{w}w ago": "{w}w ago",
-  "Archive {title}": "Archive {title}",
   "No session matches": "No session matches",
   "No session yet": "No session yet",
   "Show the Full IDE": "Show the Full IDE",
-  "Switch to the Simple View": "Switch to the Simple View"
+  "Switch to the Simple View": "Switch to the Simple View",
+  "More actions for {title}": "More actions for {title}",
+  "Search sessions": "Search sessions",
+  "Filter sessions": "Filter sessions"
 }

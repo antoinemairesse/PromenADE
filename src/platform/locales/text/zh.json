@@ -3653,7 +3653,6 @@
   "Import Sessions": "导入会话",
   "No sessions from other apps": "没有来自其他应用的智能体会话",
   "Already importing": "正在导入",
-  "Filter sessions": "过滤会话",
   "Import {count}": "导入 {count} 个",
   "Importing {done} of {total}…": "正在导入 {done}/{total}…",
   "Fork {count}": "Fork {count} 个",
@@ -12706,9 +12705,11 @@
   "{h}h ago": "{h} 小时前",
   "{d}d ago": "{d} 天前",
   "{w}w ago": "{w} 周前",
-  "Archive {title}": "归档 {title}",
   "No session matches": "没有匹配的会话",
   "No session yet": "还没有会话",
   "Show the Full IDE": "显示完整 IDE",
-  "Switch to the Simple View": "切换到简洁视图"
+  "Switch to the Simple View": "切换到简洁视图",
+  "More actions for {title}": "{title} 的更多操作",
+  "Search sessions": "搜索会话",
+  "Filter sessions": "过滤会话"
 }

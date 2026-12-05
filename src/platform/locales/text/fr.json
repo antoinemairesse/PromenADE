@@ -6066,10 +6066,10 @@
   "{h}h ago": "il y a {h} h",
   "{d}d ago": "il y a {d} j",
   "{w}w ago": "il y a {w} sem.",
-  "Filter sessions": "Filtrer les sessions",
-  "Archive {title}": "Archiver {title}",
   "No session matches": "Aucune session ne correspond",
   "No session yet": "Aucune session pour l'instant",
   "Show the Full IDE": "Afficher l'IDE complet",
-  "Switch to the Simple View": "Passer à la vue simplifiée"
+  "Switch to the Simple View": "Passer à la vue simplifiée",
+  "More actions for {title}": "Plus d'actions pour {title}",
+  "Search sessions": "Rechercher dans les sessions"
 }

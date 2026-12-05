@@ -1,0 +1,13 @@
+/*
+ * Claude desktop's menus, for the popups opened from a session (the model, the mode, "+", the
+ * "/" commands), in the IDE theme's colours: rounder, roomier. index.ts marks them
+ * `data-claude-popup` as they open, since they are rendered outside the view.
+ */
+[data-claude-popup] {
+  --radius-popup-large: 12px;
+  font-size: calc(var(--fs-ui) + 1px);
+}
+[data-claude-popup] [role="option"],
+[data-claude-popup] [role="menuitem"] {
+  border-radius: 6px;
+}
