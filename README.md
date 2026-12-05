@@ -73,6 +73,16 @@ glab auth login --hostname gitlab.example.com   # your instance, once
 
 The GitLab window then finds the project from the repository's Git remote.
 
+## Download
+
+Installers for Windows (`.exe`, `.msi`) and Linux (`.AppImage`, `.deb`, `.rpm`) are on the
+[releases page](https://github.com/antoinemairesse/PromenADE/releases/latest). They are not
+signed: Windows SmartScreen asks to confirm (_More info › Run anyway_).
+
+To release a version, push a tag `promenade-v<version>`
+(`git tag promenade-v0.2.0 && git push origin promenade-v0.2.0`), or run the _PromenADE release_
+workflow with the version: it builds both platforms and publishes the release.
+
 ## Build and run
 
 Prerequisites: [Rust](https://rustup.rs) 1.96 or later, Node.js 22, pnpm 11, and the
