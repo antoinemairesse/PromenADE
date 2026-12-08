@@ -12771,5 +12771,11 @@
   "image unavailable": "图片不可用",
   "opened": "创建了",
   "opened {when} by {author}": "由 {author} 于 {when} 创建",
-  "{approvals_left} approval(s) needed": "还需 {approvals_left} 个批准"
+  "{approvals_left} approval(s) needed": "还需 {approvals_left} 个批准",
+  "Show Risk": "显示风险",
+  "Show Question": "显示问题",
+  "Show Explanation": "显示说明",
+  "Hide Note": "隐藏备注",
+  "Show or Hide Review Note": "显示或隐藏审查备注",
+  "Opens the agent's note on the code at the caret, or folds it back into its gutter icon.": "打开光标处代码上的智能体备注，或将其折叠回行号栏图标。"
 }

@@ -89,7 +89,7 @@ describe("show_review_plan", () => {
 describe("annotations", () => {
   it("adds notes and clears them by file or all", async () => {
     expect(await runTool("annotate_code", { filePath: "/r/a.ts", line: 3, text: "why" })).toMatch(
-      /^Note n\d+ shown above line 3\./,
+      /^Note n\d+ added on line 3,/,
     );
     await runTool("annotate_code", { filePath: "/r/a.ts", line: 5, endLine: 7, text: "how" });
     await runTool("annotate_code", { filePath: "/r/b.ts", line: 1, text: "what" });

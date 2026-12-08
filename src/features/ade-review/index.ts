@@ -12,7 +12,7 @@ import { lazyComponent } from "@/ui";
 import { registerEditorKind, registerToolWindow, toolWindowService } from "@/workbench/contributions";
 import { chooseReviewLanguage, reviewWithAi } from "./aiReview";
 import { followLineStats } from "./stats";
-import { annotationEditorExtension } from "./annotations";
+import { annotationEditorExtension, annotationsAt, toggleAnnotationsAt } from "./annotations";
 import { reviewEditorExtension } from "./editor";
 import { MERGE_REQUEST_KIND, openMergeRequestPage } from "./mergeRequest";
 import { adjacentFile } from "./model";
@@ -36,6 +36,14 @@ function step(direction: 1 | -1) {
     direction,
   );
   if (file) openReviewFile(file);
+}
+
+/** The line of the caret in the active editor, and its file. */
+function caretLine(): { path: string; line: number } | null {
+  const handle = activeEditor();
+  if (!handle) return null;
+  const { state } = handle.view;
+  return { path: handle.ctx.path, line: state.doc.lineAt(state.selection.main.head).number };
 }
 
 const activeReviewFile = () => {
@@ -174,6 +182,22 @@ export function activate(): () => void {
         keywords: ["ai", "review", "language", "english", "french"],
         run: async () => {
           await chooseReviewLanguage();
+        },
+      },
+      {
+        id: "promenade.review.toggleNote",
+        title: "Show or Hide Review Note",
+        description: "Opens the agent's note on the code at the caret, or folds it back into its gutter icon.",
+        category: "Review",
+        when: "projectOpen",
+        keywords: ["note", "explanation", "annotation", "ai", "review"],
+        enabled: () => {
+          const at = caretLine();
+          return !!at && annotationsAt(at.path, at.line).length > 0;
+        },
+        run: () => {
+          const at = caretLine();
+          if (at) toggleAnnotationsAt(at.path, at.line);
         },
       },
       {

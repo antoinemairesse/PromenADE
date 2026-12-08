@@ -85,7 +85,7 @@ export function reviewPrompt(target: string, files: readonly ReviewFile[], langu
     "   - `risks`: what can break (behaviour, security, data, performance), each with its `filePath` and `line` when it is about one place;",
     "   - `questions`: what you want me to confirm, with their place the same way;",
     "   - `files`: every changed file in the order to review them (what the others depend on first), with its risk (high: logic, security or data that can break; trivial: renames, formatting, generated code), what changed in one line and what to check closely when it matters; the test files last, with `test: true`.",
-    "3. Explain every block of changes with `annotate_code`, without exception: `show_review_plan` answers with the list of blocks, and each `annotate_code` answers with the blocks still left. One note per block, right above it, saying what it does and why in a few sentences. Risks and questions go in `show_review_plan`, not in these notes.",
+    "3. Explain every block of changes with `annotate_code`, without exception: `show_review_plan` answers with the list of blocks, and each `annotate_code` answers with the blocks still left. One note per block, saying what it does and why in a few sentences of Markdown (`code`, **bold**, short lists). Risks and questions go in `show_review_plan`, not in these notes.",
     "4. Answer here with the 3 most important points.",
     "",
     `Write the summaries, the notes and your answer in ${language}.`,

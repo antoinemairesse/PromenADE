@@ -35,11 +35,43 @@
   text-decoration: line-through;
 }
 
-/* Notes an agent shows between the lines (annotations.ts). */
+/* Notes an agent leaves on the code (annotations.ts): an icon in the gutter, open under the lines. */
+.ade-annotation-toggle {
+  --ade-annotation: var(--accent);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--openidea-gutter-icon-size, 14px);
+  height: var(--openidea-editor-line-height, var(--lh-code));
+  padding: 0;
+  border: none;
+  background: none;
+  color: color-mix(in srgb, var(--ade-annotation) 70%, var(--fg-muted));
+  cursor: pointer;
+}
+
+.ade-annotation-toggle:hover,
+.ade-annotation-toggle[aria-pressed="true"] {
+  color: var(--ade-annotation);
+}
+
+.ade-annotation-toggle[data-kind="risk"],
+.ade-annotation[data-kind="risk"] {
+  --ade-annotation: var(--warning, var(--danger));
+}
+
+.ade-annotation-toggle[data-kind="question"],
+.ade-annotation[data-kind="question"] {
+  --ade-annotation: var(--vcs-modified);
+}
+
 .ade-annotation {
   --ade-annotation: var(--accent);
+  padding: 4px 0;
+}
+
+.ade-annotation-card {
   max-width: 760px;
-  margin: 4px 0;
   padding: 4px 8px 6px;
   border-left: 3px solid var(--ade-annotation);
   border-radius: 0 var(--radius-control) var(--radius-control) 0;
@@ -47,14 +79,6 @@
   font-family: var(--font-ui);
   font-size: var(--fs-ui);
   white-space: normal;
-}
-
-.ade-annotation[data-kind="risk"] {
-  --ade-annotation: var(--warning, var(--danger));
-}
-
-.ade-annotation[data-kind="question"] {
-  --ade-annotation: var(--vcs-modified);
 }
 
 .ade-annotation-head {
@@ -92,7 +116,71 @@
 }
 
 .ade-annotation-text {
+  margin-top: 2px;
   color: var(--fg);
-  white-space: pre-wrap;
+  font-family: var(--font-ui);
+  font-size: var(--fs-ui);
+  line-height: 1.55;
+  white-space: normal;
   overflow-wrap: anywhere;
+  user-select: text;
+  cursor: text;
+}
+
+.ade-annotation-text > :first-child {
+  margin-top: 0;
+}
+
+.ade-annotation-text > :last-child {
+  margin-bottom: 0;
+}
+
+.ade-annotation-text :is(p, ul, ol, pre, blockquote) {
+  margin: 6px 0;
+}
+
+.ade-annotation-text :is(ul, ol) {
+  padding-left: 18px;
+}
+
+.ade-annotation-text :is(h1, h2, h3, h4) {
+  margin: 8px 0 4px;
+  font-size: inherit;
+  font-weight: 600;
+}
+
+.ade-annotation-text code {
+  font-family: var(--openidea-editor-font, var(--font-mono));
+  font-size: var(--fs-small);
+  color: var(--fg-emphasis, var(--fg));
+}
+
+.ade-annotation-text :not(pre) > code {
+  padding: 0 3px;
+  border-radius: var(--radius-control);
+  background: color-mix(in srgb, var(--fg) 8%, transparent);
+}
+
+.ade-annotation-text pre {
+  padding: 6px 8px;
+  overflow-x: auto;
+  border-radius: var(--radius-control);
+  background: color-mix(in srgb, var(--fg) 6%, transparent);
+  white-space: pre;
+}
+
+.ade-annotation-text blockquote {
+  padding-left: 8px;
+  border-left: 2px solid var(--border);
+  color: var(--fg-secondary);
+}
+
+.ade-annotation-text a {
+  color: var(--link);
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.ade-annotation-text a:hover {
+  text-decoration: underline;
 }

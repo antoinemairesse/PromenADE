@@ -120,9 +120,9 @@ one with annotate_code, without exception. Paths are relative to the project roo
 fn annotate_code() -> Tool {
     Tool::new(
         "annotate_code",
-        "Explains one block of changes between the lines of a file in the IDE editor, right above
-it: what the block does and why, in a few sentences of plain text. Every block of changes gets
-one, without exception (show_review_plan's answer lists them); risks and questions belong in
+        "Explains one block of changes of a file in the IDE editor, as a note the reviewer opens
+from the gutter: what the block does and why, in a few sentences of Markdown. Every block of
+changes gets one, without exception (show_review_plan's answer lists them); risks and questions belong in
 show_review_plan, not here. Notes stay until clear_annotations removes them. Returns the note's
 id and the file's blocks still unexplained.",
         forward,
@@ -130,7 +130,7 @@ id and the file's blocks still unexplained.",
     .param(Param::required("filePath", ParamType::String, "Path relative to the project root"))
     .param(Param::required("line", ParamType::Integer, "1-based first line of the block"))
     .param(Param::optional("endLine", ParamType::Integer, "1-based last line of the block"))
-    .param(Param::required("text", ParamType::String, "The explanation, in plain text"))
+    .param(Param::required("text", ParamType::String, "The explanation, in Markdown"))
 }
 
 fn clear_annotations() -> Tool {

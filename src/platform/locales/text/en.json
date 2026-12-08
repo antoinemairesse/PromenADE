@@ -5876,5 +5876,11 @@
   "image unavailable": "image unavailable",
   "opened": "opened",
   "opened {when} by {author}": "opened {when} by {author}",
-  "{approvals_left} approval(s) needed": "{approvals_left} approval(s) needed"
+  "{approvals_left} approval(s) needed": "{approvals_left} approval(s) needed",
+  "Show Risk": "Show Risk",
+  "Show Question": "Show Question",
+  "Show Explanation": "Show Explanation",
+  "Hide Note": "Hide Note",
+  "Show or Hide Review Note": "Show or Hide Review Note",
+  "Opens the agent's note on the code at the caret, or folds it back into its gutter icon.": "Opens the agent's note on the code at the caret, or folds it back into its gutter icon."
 }

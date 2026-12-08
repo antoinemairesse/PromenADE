@@ -106,7 +106,7 @@ async function annotateCode(args: Args): Promise<string> {
     : "Every block of this file is explained.";
   const elsewhere = all.filter(([p]) => !samePath(p, path));
   return [
-    `Note ${note.id} shown above line ${line}.`,
+    `Note ${note.id} added on line ${line}, folded in the gutter until the reviewer opens it.`,
     here,
     elsewhere.length ? `Other files left: ${elsewhere.map(([p, b]) => `${relOf(p)} (lines ${b})`).join("; ")}.` : "",
   ]
