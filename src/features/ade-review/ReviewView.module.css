@@ -369,3 +369,43 @@
   margin-top: 2px;
   color: var(--warning);
 }
+
+/* Files not to review: their names only, muted. */
+.skippedHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-right: var(--space-2);
+}
+.skippedRow {
+  display: flex;
+  min-width: 0;
+}
+.skippedName {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: var(--space-1-5);
+  min-width: 0;
+  height: var(--h-row);
+  padding: 0 var(--space-2) 0 calc(var(--space-2) + 14px);
+  border: 0;
+  background: none;
+  color: var(--fg-muted);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.skippedName > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.skippedName:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--fg);
+}
+.skippedName:disabled {
+  cursor: default;
+  text-decoration: line-through;
+}

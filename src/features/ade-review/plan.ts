@@ -6,7 +6,7 @@
  * then the tests apart at the end (tests go last even without a plan).
  */
 import { create } from "zustand";
-import { samePath, type ReviewFile } from "./model";
+import { pathKey, type ReviewFile } from "./model";
 
 export const RISKS = ["high", "medium", "low", "trivial"] as const;
 export type Risk = (typeof RISKS)[number];
@@ -81,14 +81,19 @@ export interface ReviewGroups {
 /** The review's files in the plan's order, grouped: code, trivial changes, tests. */
 export function groupFiles(files: readonly ReviewFile[], plan: ReviewPlan | null): ReviewGroups {
   const entries = plan?.files ?? [];
-  const entryOf = (f: ReviewFile) => entries.find((e) => samePath(e.path, f.path)) ?? null;
-  const order = (f: ReviewFile) => {
-    const i = entries.findIndex((e) => samePath(e.path, f.path));
-    return i < 0 ? Number.MAX_SAFE_INTEGER : i;
-  };
+  // By path, once: a merge request of thousands of files compared every file with every entry,
+  // in each comparison of the sort.
+  const index = new Map<string, number>();
+  entries.forEach((e, i) => {
+    const key = pathKey(e.path);
+    if (!index.has(key)) index.set(key, i);
+  });
   const all = files
-    .map((file, i) => ({ file, entry: entryOf(file), i }))
-    .sort((a, b) => order(a.file) - order(b.file) || a.i - b.i);
+    .map((file, i) => {
+      const at = index.get(pathKey(file.path));
+      return { file, entry: at === undefined ? null : entries[at]!, i, order: at ?? Number.MAX_SAFE_INTEGER };
+    })
+    .sort((a, b) => a.order - b.order || a.i - b.i);
   const isTest = (p: { file: ReviewFile; entry: PlanFile | null }) => p.entry?.test || isTestPath(p.file.rel);
   const code = all.filter((p) => !isTest(p) && p.entry?.risk !== "trivial");
   const trivial = all.filter((p) => !isTest(p) && p.entry?.risk === "trivial");

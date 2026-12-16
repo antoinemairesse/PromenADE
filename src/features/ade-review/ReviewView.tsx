@@ -155,7 +155,7 @@ function FileRow({
 
 export function ReviewView() {
   const project = useProject((s) => s.project);
-  const { active, status, target, files, error, root, resolving, reloading } = useReview();
+  const { active, status, target, files, skipped, error, root, resolving, reloading } = useReview();
   const marks = useViewed((s) => (s.root === root ? s.marks : null));
   const viewedCount = marks ? files.filter((f) => f.rel in marks).length : 0;
   const current = useEditorRegistry((s) => s.active?.ctx.path ?? null);
@@ -175,6 +175,7 @@ export function ReviewView() {
     if (shown && isGit && !active) void startReview();
   }, [shown, isGit, active]);
   const [showTrivial, setShowTrivial] = useState(false);
+  const [showSkipped, setShowSkipped] = useState(false);
   // A large merge request lists its files a few hundred at a time: thousands of rows freeze the window.
   const [shownRows, setShownRows] = useState(ROWS_STEP);
   const groups = groupFiles(files, plan);
@@ -235,7 +236,7 @@ export function ReviewView() {
         >
           {error === "noTarget" ? <T>Choose the branch this one will be merged into.</T> : error}
         </EmptyState>
-      ) : status === "ready" && !files.length ? (
+      ) : status === "ready" && !files.length && !skipped.length ? (
         <EmptyState title={tx("No changes against the target branch")} />
       ) : (
         <div className={styles.body}>
@@ -342,6 +343,43 @@ export function ReviewView() {
               <ul className={styles.list} aria-label={tx("Tests")}>
                 {groups.tests.slice(0, shownRows).map(row)}
               </ul>
+            </>
+          )}
+          {skipped.length > 0 && (
+            <>
+              <div className={styles.skippedHead}>
+                <button
+                  type="button"
+                  className={styles.fold}
+                  aria-expanded={showSkipped}
+                  onClick={() => setShowSkipped((v) => !v)}
+                  data-tooltip={tx(
+                    "Lockfiles, generated code and build output: left out of the line counts and of the AI review",
+                  )}
+                >
+                  <Icon name={showSkipped ? "chevron-down" : "chevron-right"} size={14} />
+                  {tx`Not reviewed (${skipped.length})`}
+                </button>
+                <IconButton icon="filter" action="promenade.review.skipped" />
+              </div>
+              {showSkipped && (
+                <ul className={styles.list} aria-label={tx("Not reviewed")}>
+                  {skipped.slice(0, shownRows).map((file) => (
+                    <li key={file.rel} className={styles.skippedRow}>
+                      <button
+                        type="button"
+                        className={styles.skippedName}
+                        disabled={file.kind === "deleted"}
+                        onClick={() => openReviewFile(file)}
+                        data-tooltip={file.rel}
+                      >
+                        <Icon name={fileIconName(file.rel.split("/").pop() ?? file.rel, file.path)} size={14} />
+                        <span>{file.rel}</span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
             </>
           )}
         </div>

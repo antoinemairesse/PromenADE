@@ -8,6 +8,7 @@ import { call, commands } from "@/platform/ipc";
 import { useProject } from "@/platform/project";
 import { debugEvent, debugSpan } from "@/features/ade-debug/recorder";
 import { refreshViewed } from "./viewed";
+import { isSkipped, skippedPatterns } from "./skipped";
 import { joinPath, reviewFiles, samePath, TARGET_CANDIDATES, type ReviewFile } from "./model";
 
 export interface ReviewState {
@@ -25,6 +26,8 @@ export interface ReviewState {
   /** Merge base of HEAD and the target. */
   base: string | null;
   files: ReviewFile[];
+  /** Changed files not to review (lockfiles, generated code): out of `files`, shown folded. */
+  skipped: ReviewFile[];
   error: string | null;
 }
 
@@ -38,6 +41,7 @@ const INITIAL: ReviewState = {
   resolving: null,
   base: null,
   files: [],
+  skipped: [],
   error: null,
 };
 
@@ -169,7 +173,7 @@ async function loadOnce(): Promise<void> {
     return;
   }
   if (useReview.getState().root !== root)
-    useReview.setState({ root, target: null, files: [], base: null, status: "loading", error: null });
+    useReview.setState({ root, target: null, files: [], skipped: [], base: null, status: "loading", error: null });
   // A reload keeps the loaded review shown (and marked in the editors) until the new one is there.
   if (useReview.getState().status !== "ready") useReview.setState({ status: "loading", error: null });
   useReview.setState({ reloading: true });
@@ -190,7 +194,10 @@ async function loadOnce(): Promise<void> {
     ]);
     endDiff(`${changed.length} against the base, ${status.length} in the status`);
     if (resolved.base !== useReview.getState().base) baseTexts.clear();
-    const files = reviewFiles(root, changed, status);
+    const patterns = skippedPatterns(root);
+    const all = reviewFiles(root, changed, status);
+    const files = all.filter((f) => !isSkipped(f.rel, patterns));
+    const skipped = all.filter((f) => isSkipped(f.rel, patterns));
     const endViewed = debugSpan("review", "viewed marks");
     await refreshViewed(root, files);
     endViewed();
@@ -202,6 +209,7 @@ async function loadOnce(): Promise<void> {
       resolving: null,
       base: resolved.base,
       files: sameFiles(useReview.getState().files, files) ? useReview.getState().files : files,
+      skipped: sameFiles(useReview.getState().skipped, skipped) ? useReview.getState().skipped : skipped,
       error: null,
     });
   } catch (e) {

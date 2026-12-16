@@ -15,6 +15,7 @@ import { sessionFor } from "@/features/ade-comment/model";
 import { tx } from "@/platform/i18n";
 import { chooseItem } from "@/workbench/inputDialogs";
 import type { ReviewFile } from "./model";
+import { excludePathspecs, skippedPatterns } from "./skipped";
 import { useReview } from "./store";
 
 /** The languages offered for reviews, by the name the agent is told, with their names in the UI. */
@@ -65,20 +66,33 @@ const KIND: Partial<Record<ReviewFile["kind"], string>> = {
 };
 
 /** The message asking a session to review `files`, changed against `target`. */
-export function reviewPrompt(target: string, files: readonly ReviewFile[], language = "English"): string {
+export function reviewPrompt(
+  target: string,
+  files: readonly ReviewFile[],
+  language = "English",
+  skipped: { count: number; patterns: readonly string[] } = { count: 0, patterns: [] },
+): string {
   const list = files.map((f) => {
     const kind = KIND[f.kind];
     const from = f.oldRel ? ` (from ${f.oldRel})` : "";
     return `- ${f.rel}${from}${kind ? ` [${kind}]` : ""}`;
   });
+  const exclude = skipped.count ? ` -- . ${excludePathspecs(skipped.patterns).join(" ")}` : "";
+  const notReviewed = skipped.count
+    ? [
+        "",
+        `${skipped.count} other changed files are not to review (lockfiles, generated code, build output): leave them out, the diff command below already does. They match: ${skipped.patterns.join(", ")}.`,
+      ]
+    : [];
   return [
     `Review the changes of this branch against \`${target}\` as a reviewer would review a merge request: the committed changes since the merge base and the uncommitted ones. Do not change any file.`,
     "",
     "Changed files:",
     ...list,
+    ...notReviewed,
     "",
     "Show your review in the IDE with the tools of the `openidea` MCP server:",
-    "1. Read every change (`git diff $(git merge-base HEAD " + target + ")` and the new files).",
+    "1. Read every change (`git diff $(git merge-base HEAD " + target + ")" + exclude + "` and the new files).",
     "2. Call `clear_annotations`, then `show_review_plan` as the merge request's page:",
     "   - `summary`: what the merge request does, in one or two sentences;",
     "   - `overview`: Markdown explaining what changes, why and how the pieces fit together, with a ```mermaid diagram when a flow, a sequence or a data model makes it clearer;",
@@ -115,7 +129,11 @@ export async function reviewWithAi(): Promise<boolean> {
   await ensureIdeMcp();
   const to = await reviewer(files);
   if (!to) return false;
-  const prompt = reviewPrompt(target, files, useReviewLanguage.getState().language);
+  const { skipped } = useReview.getState();
+  const prompt = reviewPrompt(target, files, useReviewLanguage.getState().language, {
+    count: skipped.length,
+    patterns: skippedPatterns(root),
+  });
   // A review only reads: a session started for it runs in auto mode, so it is not stopped for
   // every command it runs to read the changes.
   return (await ask(to, prompt, "review", { mode: "auto" })) !== null;

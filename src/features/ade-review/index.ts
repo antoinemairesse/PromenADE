@@ -21,6 +21,7 @@ import { openReviewFile, ReviewView } from "./ReviewView";
 import { loadReview, reviewFileAt, startReview, stopReview, useReview } from "./store";
 import { isViewed, setViewed } from "./viewed";
 import { chooseTarget } from "./target";
+import { editSkipped, useSkipped } from "./skipped";
 
 export const REVIEW_TOOL_WINDOW = "review";
 
@@ -64,10 +65,12 @@ function followRepository(): () => void {
   const offProject = useProject.subscribe((s, prev) => {
     if (s.project?.root !== prev.project?.root) reload();
   });
+  const offSkipped = useSkipped.subscribe(reload);
   return () => {
     if (timer) clearTimeout(timer);
     offVcs();
     offProject();
+    offSkipped();
   };
 }
 
@@ -121,6 +124,15 @@ export function activate(): () => void {
         icon: "branch",
         when: "projectOpen",
         run: () => void chooseTarget(),
+      },
+      {
+        id: "promenade.review.skipped",
+        title: "Files Not to Review…",
+        description: "Lockfiles, generated code and build output left out of the review and of the AI review.",
+        category: "Review",
+        icon: "filter",
+        when: "projectOpen",
+        run: () => void editSkipped(useReview.getState().root ?? useProject.getState().project?.root ?? null),
       },
       {
         id: "promenade.review.stop",

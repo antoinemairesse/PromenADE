@@ -31,6 +31,7 @@ import { useProject } from "@/platform/project";
 import type { ProjectInfo } from "@/platform/ipc";
 import { baseText, loadReview, resetReview, reviewFileAt, setTarget, startReview, useReview } from "./store";
 import { targetChoices } from "./target";
+import { excludePathspecs, isSkipped, setSkippedPatterns, skippedPatterns, DEFAULT_SKIPPED } from "./skipped";
 
 beforeEach(() => {
   localStorage.clear();
@@ -62,6 +63,29 @@ describe("review store", () => {
     expect(s).toMatchObject({ active: true, status: "ready", target: "origin/main", base: "base1" });
     expect(mocks.diff).toHaveBeenCalledWith(null, "base1");
     expect(s.files.map((f) => `${f.rel}:${f.kind}`)).toEqual(["src/a.ts:modified", "src/new.ts:untracked"]);
+  });
+
+  it("keeps lockfiles and generated code apart, and follows the project's own patterns", async () => {
+    mocks.diff.mockImplementation(() =>
+      ok([
+        { path: "src/a.ts", kind: "modified", oldPath: null },
+        { path: "pnpm-lock.yaml", kind: "modified", oldPath: null },
+        { path: "web/dist/app.js", kind: "added", oldPath: null },
+        { path: "src/api/generated/client.ts", kind: "modified", oldPath: null },
+      ]),
+    );
+    await startReview();
+    const rels = (list: readonly { rel: string }[]) => list.map((f) => f.rel);
+    expect(rels(useReview.getState().files)).toEqual(["src/a.ts", "src/new.ts"]);
+    expect(rels(useReview.getState().skipped)).toEqual([
+      "pnpm-lock.yaml",
+      "src/api/generated/client.ts",
+      "web/dist/app.js",
+    ]);
+    setSkippedPatterns("/repo", ["src/api/**"]);
+    await loadReview();
+    expect(rels(useReview.getState().skipped)).toEqual(["src/api/generated/client.ts"]);
+    expect(useReview.getState().files).toHaveLength(4);
   });
 
   it("tries the candidate branches one after the other, stopping at the first that exists", async () => {
@@ -143,5 +167,34 @@ describe("targetChoices", () => {
         { name: "origin/develop", remote: true, current: false },
       ]),
     ).toEqual(["origin/develop", "origin/main", "main"]);
+  });
+});
+
+describe("files not to review", () => {
+  it("matches names anywhere and paths from the repository root", () => {
+    expect(isSkipped("Cargo.lock", DEFAULT_SKIPPED)).toBe(true);
+    expect(isSkipped("packages/ui/dist/index.js", DEFAULT_SKIPPED)).toBe(true);
+    expect(isSkipped("static/app.min.js", DEFAULT_SKIPPED)).toBe(true);
+    expect(isSkipped("src/main.ts", DEFAULT_SKIPPED)).toBe(false);
+    expect(isSkipped("db/migrations/001_init.sql", DEFAULT_SKIPPED)).toBe(false);
+    expect(isSkipped("Cargo.lock", [])).toBe(false);
+  });
+
+  it("gives the agent git pathspecs that leave the same files out", () => {
+    expect(excludePathspecs(["yarn.lock", "src/gen/**", "web/out/"])).toEqual([
+      "':(exclude,glob)**/yarn.lock'",
+      "':(exclude,glob)**/yarn.lock/**'",
+      "':(exclude,glob)src/gen/**'",
+      "':(exclude,glob)web/out'",
+      "':(exclude,glob)web/out/**'",
+    ]);
+  });
+
+  it("keeps a project's patterns, an empty list included, and goes back to the defaults", () => {
+    setSkippedPatterns("/repo", []);
+    expect(skippedPatterns("/repo")).toEqual([]);
+    expect(skippedPatterns("/other")).toBe(DEFAULT_SKIPPED);
+    setSkippedPatterns("/repo", null);
+    expect(skippedPatterns("/repo")).toBe(DEFAULT_SKIPPED);
   });
 });

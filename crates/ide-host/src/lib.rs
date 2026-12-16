@@ -31,6 +31,7 @@ pub mod phones;
 mod phpstan;
 pub mod plugins;
 mod project;
+pub mod promenade_identity;
 mod proxy;
 mod python_move;
 mod python_signature;

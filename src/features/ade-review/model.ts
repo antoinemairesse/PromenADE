@@ -57,13 +57,15 @@ export function adjacentFile(files: readonly ReviewFile[], path: string | null, 
   return files[(i + step + files.length) % files.length]!;
 }
 
+/** A path as `samePath` compares it: a key for maps of paths. */
+export function pathKey(p: string): string {
+  const s = p.replace(/\\/g, "/");
+  return /^[a-zA-Z]:\//.test(s) ? s.toLowerCase() : s;
+}
+
 /** Paths are compared without regard to the separator or, on Windows drives, letter case. */
 export function samePath(a: string, b: string): boolean {
-  const norm = (p: string) => {
-    const s = p.replace(/\\/g, "/");
-    return /^[a-zA-Z]:\//.test(s) ? s.toLowerCase() : s;
-  };
-  return norm(a) === norm(b);
+  return pathKey(a) === pathKey(b);
 }
 
 /** Text removed at a point of the file, shown above the line it was removed before. */

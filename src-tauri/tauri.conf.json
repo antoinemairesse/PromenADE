@@ -2,7 +2,7 @@
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "PromenADE",
   "version": "0.1.60",
-  "identifier": "ai.l0ng.openidea",
+  "identifier": "io.github.antoinemairesse.promenade",
   "build": {
     "beforeDevCommand": "pnpm dev",
     "devUrl": "http://localhost:1420",

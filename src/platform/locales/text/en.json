@@ -7841,5 +7841,13 @@
   "{length} files changed: is {target} the right target branch?": "{length} files changed: is {target} the right target branch?",
   "Show {count} more ({left} left)": "Show {count} more ({left} left)",
   "Assigned to me": "Assigned to me",
-  "Load more": "Load more"
+  "Load more": "Load more",
+  "Files Not to Review…": "Files Not to Review…",
+  "Files Not to Review": "Files Not to Review",
+  "Lockfiles, generated code and build output left out of the review and of the AI review.": "Lockfiles, generated code and build output left out of the review and of the AI review.",
+  "Patterns, separated by commas": "Patterns, separated by commas",
+  "A name (*.lock, generated) or a path (src/gen/**). Empty: every file is reviewed. Type default for the built-in list.": "A name (*.lock, generated) or a path (src/gen/**). Empty: every file is reviewed. Type default for the built-in list.",
+  "Lockfiles, generated code and build output: left out of the line counts and of the AI review": "Lockfiles, generated code and build output: left out of the line counts and of the AI review",
+  "Not reviewed ({length})": "Not reviewed ({length})",
+  "Not reviewed": "Not reviewed"
 }

@@ -11,9 +11,9 @@ use parking_lot::{Mutex, RwLock};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-pub const SERVICE_LABEL: &str = "ai.l0ng.openidea.scheduler";
-pub const SYSTEMD_UNIT_NAME: &str = "openidea-scheduler.service";
-const WINDOWS_SCRIPT_NAME: &str = "openidea-scheduler.cmd";
+pub const SERVICE_LABEL: &str = "io.github.antoinemairesse.promenade.scheduler";
+pub const SYSTEMD_UNIT_NAME: &str = "promenade-scheduler.service";
+const WINDOWS_SCRIPT_NAME: &str = "promenade-scheduler.cmd";
 const OVERRIDE_ENV: &str = "OPENIDEA_BOOT_SERVICE_DIR";
 const DISABLE_OS_CALLS_ENV: &str = "OPENIDEA_DISABLE_OS_SERVICE_CALLS";
 
@@ -478,7 +478,7 @@ pub fn render_macos_plist(exe: &Path, base_dir: &Path) -> IdeResult<String> {
   <string>{SERVICE_LABEL}</string>
   <key>AssociatedBundleIdentifiers</key>
   <array>
-    <string>ai.l0ng.openidea</string>
+    <string>io.github.antoinemairesse.promenade</string>
   </array>
   <key>LimitLoadToSessionType</key>
   <string>Aqua</string>

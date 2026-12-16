@@ -81,6 +81,15 @@ describe("reviewPrompt", () => {
     );
   });
 
+  it("leaves the files not to review out of the diff it asks the agent to read", () => {
+    const prompt = reviewPrompt("origin/main", [file("a.ts")], "English", { count: 3, patterns: ["yarn.lock"] });
+    expect(prompt).toContain("3 other changed files are not to review");
+    expect(prompt).toContain(
+      "`git diff $(git merge-base HEAD origin/main) -- . ':(exclude,glob)**/yarn.lock' ':(exclude,glob)**/yarn.lock/**'`",
+    );
+    expect(reviewPrompt("origin/main", [file("a.ts")])).toContain("`git diff $(git merge-base HEAD origin/main)` and");
+  });
+
   it("is written in the language the user chose, English by default", async () => {
     expect(useReviewLanguage.getState().language).toBe("English");
     mocks.choose.mockResolvedValue("French");

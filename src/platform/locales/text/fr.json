@@ -6224,5 +6224,12 @@
   "Copies what debug mode recorded, as Markdown, to paste in a message.": "Copie ce que le mode debug a enregistré, en Markdown, à coller dans un message.",
   "Loading the changes against {resolving}…": "Chargement des changements par rapport à {resolving}…",
   "{length} files changed: is {target} the right target branch?": "{length} fichiers modifiés : {target} est-elle la bonne branche cible ?",
-  "Show {count} more ({left} left)": "Afficher {count} de plus ({left} restants)"
+  "Show {count} more ({left} left)": "Afficher {count} de plus ({left} restants)",
+  "Files Not to Review…": "Fichiers à ne pas relire…",
+  "Files Not to Review": "Fichiers à ne pas relire",
+  "Lockfiles, generated code and build output left out of the review and of the AI review.": "Lockfiles, code généré et sorties de build laissés hors de la review et de la revue IA.",
+  "Patterns, separated by commas": "Motifs, séparés par des virgules",
+  "A name (*.lock, generated) or a path (src/gen/**). Empty: every file is reviewed. Type default for the built-in list.": "Un nom (*.lock, generated) ou un chemin (src/gen/**). Vide : tous les fichiers sont relus. Tapez default pour la liste par défaut.",
+  "Lockfiles, generated code and build output: left out of the line counts and of the AI review": "Lockfiles, code généré et sorties de build : hors du comptage des lignes et de la revue IA",
+  "Not reviewed ({length})": "Non relus ({length})"
 }

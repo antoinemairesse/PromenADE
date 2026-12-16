@@ -107,6 +107,10 @@ pub fn run() {
     let context = tauri::generate_context!();
     #[cfg(debug_assertions)]
     let context = dev::configure(context);
+    // PromenADE: before anything creates the directories of its own identifier. Debug builds have
+    // one per worktree, and start empty.
+    #[cfg(not(debug_assertions))]
+    ide_host::promenade_identity::adopt_openidea_data(&context.config().identifier);
     if let Some(project) = ide_mcp::stdio_request(&std::env::args().collect::<Vec<_>>()) {
         let app_data = ide_host::data_dirs::data_dir(&context.config().identifier).unwrap_or_default();
         std::process::exit(ide_mcp::stdio::run(&ide_mcp::discovery_path(&app_data), project));

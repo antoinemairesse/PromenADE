@@ -17,7 +17,7 @@ import { isAbsolute, join } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
 
-export const APP_IDENTIFIER = "ai.l0ng.openidea";
+export const APP_IDENTIFIER = "io.github.antoinemairesse.promenade";
 export const PROBE_MARK = "__OPENIDEA_DOGFOOD_PROBE__";
 export const BIN_MARK = "__OPENIDEA_DOGFOOD_BIN__:";
 export const DOGFOOD_MARKER_FILE = ".dogfood-build-id";

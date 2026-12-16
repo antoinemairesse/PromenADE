@@ -126,7 +126,7 @@ export function parseDogfoodArgs(args: readonly string[]): DogfoodCommand {
 /**
  * Tauri config override for local dogfood builds.
  *
- * Keeps `identifier` untouched (`ai.l0ng.openidea` from `src-tauri/tauri.conf.json`) so the
+ * Keeps `identifier` untouched (`io.github.antoinemairesse.promenade` from `src-tauri/tauri.conf.json`) so the
  * dogfood app shares configuration, settings, WebView storage, MCP servers, Skills, agent
  * sessions, credentials, plugins and caches with the vanilla release app.
  *

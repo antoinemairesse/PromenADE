@@ -11,7 +11,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const GITHUB_REPO = "l0ng-ai/openidea";
-const IDENTIFIER = "ai.l0ng.openidea";
+const IDENTIFIER = "io.github.antoinemairesse.promenade";
 
 /** The DMG of each Homebrew arch, as the release names it. */
 export const DMG_ARCH = { arm: "aarch64", intel: "x64" } as const;

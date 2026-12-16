@@ -14644,5 +14644,12 @@
   "{length} files changed: is {target} the right target branch?": "{length} 个文件有更改：{target} 是正确的目标分支吗？",
   "Show {count} more ({left} left)": "再显示 {count} 个（剩余 {left} 个）",
   "Assigned to me": "分配给我",
-  "Load more": "加载更多"
+  "Load more": "加载更多",
+  "Files Not to Review…": "不审查的文件…",
+  "Files Not to Review": "不审查的文件",
+  "Lockfiles, generated code and build output left out of the review and of the AI review.": "锁文件、生成的代码和构建输出不纳入审查和 AI 审查。",
+  "Patterns, separated by commas": "模式，以逗号分隔",
+  "A name (*.lock, generated) or a path (src/gen/**). Empty: every file is reviewed. Type default for the built-in list.": "名称（*.lock、generated）或路径（src/gen/**）。留空：审查所有文件。输入 default 恢复内置列表。",
+  "Lockfiles, generated code and build output: left out of the line counts and of the AI review": "锁文件、生成的代码和构建输出：不计入行数，也不参与 AI 审查",
+  "Not reviewed ({length})": "未审查（{length}）"
 }

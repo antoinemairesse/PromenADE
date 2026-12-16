@@ -7,20 +7,37 @@ use crate::mcp::tool::{Call, Output, PROJECT_PATH, Param, ParamType, Tool};
 use ide_core::event::McpUiRequest;
 use ide_core::{IdeError, IdeResult, IpcPath};
 use serde_json::{Value, json};
+use std::path::PathBuf;
 
 pub(super) fn tools() -> Vec<Tool> {
     vec![show_review_plan(), annotate_code(), annotate_code_batch(), clear_annotations(), show_tasks(), update_task()]
 }
 
-/// `raw` resolved inside the project, as the window names files; `existing` when the file must
-/// be there (a note goes between its lines). A review plan's files need not be: a merge request
-/// that deletes a file lists it, and a risk can be about it.
-fn ui_path(call: &Call, raw: &str, existing: bool) -> IdeResult<Value> {
+/// `raw` resolved inside the project, as the window names files. A file a note goes between the
+/// lines of must be there: it joins `must_exist`, checked off the async runtime. A review plan's
+/// files need not be: a merge request that deletes a file lists it, and a risk can be about it.
+fn ui_path(call: &Call, raw: &str, must_exist: Option<(&mut Vec<(String, PathBuf)>, String)>) -> IdeResult<Value> {
     let path = call.resolve_inside(raw)?;
-    if existing && !path.is_file() {
-        return Err(IdeError::not_found(format!("File {raw} doesn't exist")));
+    if let Some((list, label)) = must_exist {
+        list.push((label, path.clone()));
     }
     serde_json::to_value(IpcPath(path)).map_err(|e| IdeError::invalid(e.to_string()))
+}
+
+/// The first of `paths` that is not a file, as an error; a batch can name hundreds of them.
+async fn check_files(paths: Vec<(String, PathBuf)>) -> IdeResult<()> {
+    if paths.is_empty() {
+        return Ok(());
+    }
+    crate::ops::blocking(move || {
+        for (label, path) in paths {
+            if !path.is_file() {
+                return Err(IdeError::not_found(label));
+            }
+        }
+        Ok(())
+    })
+    .await
 }
 
 /// Forwards the call to the window, its `filePath`, `files[].path` and the `filePath` of
@@ -32,15 +49,17 @@ async fn forward(call: Call) -> IdeResult<Output> {
         _ => Default::default(),
     };
     args.remove(PROJECT_PATH);
+    let mut must_exist = Vec::new();
     if let Some(Value::String(raw)) = args.get("filePath").cloned() {
-        args.insert("filePath".into(), ui_path(&call, &raw, true)?);
+        let label = format!("File {raw} doesn't exist");
+        args.insert("filePath".into(), ui_path(&call, &raw, Some((&mut must_exist, label)))?);
     }
     if let Some(Value::Array(files)) = args.get_mut("files") {
         for file in files.iter_mut() {
             let Some(raw) = file.get("path").and_then(Value::as_str).map(str::to_owned) else {
                 return Err(IdeError::invalid("each entry of `files` needs a `path`"));
             };
-            file["path"] = ui_path(&call, &raw, false)?;
+            file["path"] = ui_path(&call, &raw, None)?;
         }
     }
     if let Some(Value::Array(notes)) = args.get_mut("notes") {
@@ -48,19 +67,21 @@ async fn forward(call: Call) -> IdeResult<Output> {
             let Some(raw) = note.get("filePath").and_then(Value::as_str).map(str::to_owned) else {
                 return Err(IdeError::invalid(format!("notes[{i}] needs a `filePath`")));
             };
-            note["filePath"] =
-                ui_path(&call, &raw, true).map_err(|e| IdeError::not_found(format!("notes[{i}]: {e}")))?;
+            let label = format!("notes[{i}]: File {raw} doesn't exist");
+            note["filePath"] = ui_path(&call, &raw, Some((&mut must_exist, label)))
+                .map_err(|e| IdeError::invalid(format!("notes[{i}]: {e}")))?;
         }
     }
     for list in ["risks", "questions"] {
         if let Some(Value::Array(items)) = args.get_mut(list) {
             for item in items.iter_mut() {
                 if let Some(raw) = item.get("filePath").and_then(Value::as_str).map(str::to_owned) {
-                    item["filePath"] = ui_path(&call, &raw, false)?;
+                    item["filePath"] = ui_path(&call, &raw, None)?;
                 }
             }
         }
     }
+    check_files(must_exist).await?;
     let request = McpUiRequest::Promenade { tool: call.tool.clone(), args: Value::Object(args) };
     let answer = call.ask_value(request).await?;
     Ok(Output::text(answer.unwrap_or_else(|| "Done".into())))

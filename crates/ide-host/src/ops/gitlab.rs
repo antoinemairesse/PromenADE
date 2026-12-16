@@ -11,13 +11,22 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::Duration;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+use tokio::sync::Semaphore;
 
 const GLAB: CliTool = CliTool::new("glab", Decoding::Utf8Lossy);
 /// For binary bodies (an image uploaded to a comment): stdout base64-encoded.
 const GLAB_BINARY: CliTool = CliTool::new("glab", Decoding::Base64);
 const TIMEOUT: Duration = Duration::from_secs(60);
 const METHODS: &[&str] = &["GET", "POST", "PUT", "DELETE"];
+/// `glab` runs at once: a big project's GitLab window asks for many things (emoji, labels, pages
+/// of merge requests); more processes than this only wait on the server and fill the blocking
+/// pool every other IDE command needs.
+const GLAB_AT_ONCE: usize = 6;
+static GLAB_SLOTS: Semaphore = Semaphore::const_new(GLAB_AT_ONCE);
+/// How long a failed lookup of `glab` holds: it is looked for again after, once installed.
+const NOT_FOUND_FOR: Duration = Duration::from_secs(30);
 
 /// A GitLab REST call through `glab api` (`projects/group%2Frepo/merge_requests`, …).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
@@ -96,8 +105,23 @@ pub fn join_pages(out: &str) -> String {
     serde_json::Value::Array(items).to_string()
 }
 
+/// The last lookup of `glab` on the PATH, and when it was made.
+static GLAB_EXE: Mutex<Option<(Option<PathBuf>, Instant)>> = Mutex::new(None);
+
+/// `glab`'s path, looked up on the PATH once: every API call used to search it again. A found
+/// path is kept while it is there; a miss is retried after [`NOT_FOUND_FOR`].
 fn glab_executable() -> Option<PathBuf> {
-    ide_core::tool_path::find_command("glab", &ide_core::tool_path::search_path(), Path::new(""))
+    let mut cached = GLAB_EXE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((found, at)) = cached.as_ref() {
+        match found {
+            Some(path) if path.is_file() => return Some(path.clone()),
+            None if at.elapsed() < NOT_FOUND_FOR => return None,
+            _ => {}
+        }
+    }
+    let found = ide_core::tool_path::find_command("glab", &ide_core::tool_path::search_path(), Path::new(""));
+    *cached = Some((found.clone(), Instant::now()));
+    found
 }
 
 fn glab(root: &Path, args: &[String]) -> IdeResult<Command> {
@@ -132,9 +156,9 @@ pub fn api(root: &Path, req: &GlabApiRequest) -> IdeResult<String> {
 
 /// Whether glab is installed (the GitLab window explains how to set it up otherwise).
 #[command(trust = trusted)]
-pub fn glab_available(host: &Host, window: &str) -> IdeResult<bool> {
+pub async fn glab_available(host: &Host, window: &str) -> IdeResult<bool> {
     let _ = (host, window);
-    Ok(glab_executable().is_some())
+    blocking(|| Ok(glab_executable().is_some())).await
 }
 
 /// A GitLab REST call through `glab api`, in the project's repository; returns the body.
@@ -148,6 +172,8 @@ pub async fn glab_api(host: &Host, window: &str, repo: Option<PathBuf>, request:
             })?,
             None => project.repos().primary().map_or_else(|| project.root.clone(), |r| r.root().to_path_buf()),
         };
+    // Waits for a slot here, on the async side, rather than holding a blocking thread.
+    let _slot = GLAB_SLOTS.acquire().await.map_err(|e| IdeError::unavailable(e.to_string()))?;
     blocking(move || api(&root, &request)).await
 }
 

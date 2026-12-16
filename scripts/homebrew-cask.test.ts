@@ -38,7 +38,7 @@ describe("renderCask", () => {
     const cask = renderCask("0.1.51", { arm: ARM, intel: INTEL });
     expect(cask).toContain("auto_updates true");
     expect(cask).toContain(`binary "#{appdir}/OpenIDEA.app/Contents/Resources/bin/openidea"`);
-    expect(cask).toContain(`"~/Library/Application Support/ai.l0ng.openidea"`);
+    expect(cask).toContain(`"~/Library/Application Support/io.github.antoinemairesse.promenade"`);
   });
 
   it("refuses a checksum that isn't SHA-256", () => {
