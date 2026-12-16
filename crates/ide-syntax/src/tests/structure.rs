@@ -543,6 +543,39 @@ fn structural_ranges_switch_and_when_branches() {
 }
 
 #[test]
+fn html_greater_than_signs_in_text_are_not_syntax_errors() {
+    let html = lang("html");
+    let errors = |src: &str| service().syntax_errors(&snap(&html, src), &none()).unwrap().errors;
+    for src in [
+        "<pre>tar czf backup.tar.gz data 2>/dev/null || true</pre>",
+        "<p>a > b <!-- comparison --> and b > c</p>",
+        "<code>echo hello >> log</code>",
+        "a > b",
+    ] {
+        assert_eq!(errors(src), [], "{src}");
+    }
+
+    // The parser can group broken markup into the same error as the text.
+    assert!(!errors("<p>1 > 0 <></p>").is_empty());
+    let src = "<p>𝑥 > 1</p><span class=>bad</span>";
+    let errs = errors(src);
+    assert_eq!(errs.len(), 1, "{errs:?}");
+    assert_eq!(errs[0].range, span(src, "="));
+}
+
+#[test]
+fn html_punctuation_in_text_is_not_a_syntax_error() {
+    let html = lang("html");
+    let errors = |src: &str| service().syntax_errors(&snap(&html, src), &none()).unwrap().errors;
+    for src in ["<p>x > \"abc\" and y = 'def'</p>", "<pre>a && b 2>/dev/null || true</pre>", "<p>A & B</p>"] {
+        assert_eq!(errors(src), [], "{src}");
+    }
+    for src in ["<p>A & B <></p>", "<p>x > y <!-- broken</p>", "<p>x > &#oops;</p>"] {
+        assert!(!errors(src).is_empty(), "{src}");
+    }
+}
+
+#[test]
 fn xml_comments_between_attributes_are_not_syntax_errors() {
     let xml = lang("xml");
     let errors = |src: &str| service().syntax_errors(&snap(&xml, src), &none()).unwrap().errors;
@@ -555,4 +588,27 @@ fn xml_comments_between_attributes_are_not_syntax_errors() {
     // An unclosed comment, and a tag left unterminated around a comment, are still errors.
     assert!(!errors("<r a=\"1\" <!-- b=\"2\" />\n").is_empty());
     assert!(!errors("<r>\n  <a x=\"1\" <!-- c -->\n</r>\n").is_empty());
+}
+
+#[test]
+fn scope_declarations_reports_what_is_visible_at_a_position() {
+    let python = lang("python");
+    let src = "a_global = 1\n\ndef f(z_param):\n    m_local = 2\n    later = m_local\n\n    return later\n";
+    let s = snap(&python, src);
+    // Inside the function, after both locals are bound.
+    let at = occ(src, "return", 1).start;
+    let found = service().scope_declarations(&s, at, &none()).expect("scope declarations");
+    let names: Vec<&str> = found.iter().map(|d| d.name.as_str()).collect();
+    assert!(names.contains(&"z_param"), "a parameter is visible: {names:?}");
+    assert!(names.contains(&"m_local"), "a local declared above is visible: {names:?}");
+    assert!(names.contains(&"later"), "a local declared above is visible: {names:?}");
+    // The positions are the declarations', so completion can rank by them.
+    let param = found.iter().find(|d| d.name == "z_param").unwrap();
+    assert_eq!(param.definition.start.line, 2);
+
+    // A name declared below the caret is not in scope there yet.
+    let earlier = occ(src, "m_local = 2", 1).start;
+    let before = service().scope_declarations(&s, earlier, &none()).expect("scope declarations");
+    let earlier_names: Vec<&str> = before.iter().map(|d| d.name.as_str()).collect();
+    assert!(!earlier_names.contains(&"later"), "a later declaration is not visible: {earlier_names:?}");
 }

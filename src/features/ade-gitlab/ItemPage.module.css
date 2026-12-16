@@ -1,9 +1,13 @@
-/* A merge request or an issue in an editor tab: GitLab's layout, the IDE theme's colours. */
+/*
+ * A merge request or an issue in an editor tab: GitLab's layout, the IDE theme's colours.
+ * Only theme tokens (src/styles/tokens.css): status text in --success/--warning/--danger, links
+ * in --link, diff lines in --diff-*, so it reads in light, dark and high-contrast themes alike.
+ */
 .page {
   height: 100%;
   overflow-y: auto;
   padding: 24px 32px 48px;
-  background: var(--bg-editor, var(--bg));
+  background: var(--bg-editor);
   color: var(--fg);
   font-family: var(--font-ui);
   font-size: var(--fs-ui);
@@ -14,7 +18,7 @@
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 12px;
+  gap: var(--space-3);
   height: 100%;
   color: var(--fg-muted);
 }
@@ -30,7 +34,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-2);
 }
 .title {
   margin: 10px 0 12px;
@@ -44,14 +48,14 @@
   gap: 5px;
   padding: 2px 10px;
   border-radius: 999px;
-  background: color-mix(in srgb, var(--vcs-added) 22%, transparent);
-  color: var(--vcs-added);
+  background: color-mix(in srgb, var(--success) 18%, transparent);
+  color: var(--success);
   font-weight: 600;
   font-size: var(--fs-small);
 }
 .state[data-state="merged"] {
-  background: color-mix(in srgb, var(--accent) 22%, transparent);
-  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 20%, transparent);
+  color: var(--link);
 }
 .state[data-state="closed"],
 .state[data-state="locked"] {
@@ -75,23 +79,41 @@
 .branches {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-1-5);
   margin-right: 6px;
   color: var(--fg-muted);
 }
 .branches code {
   padding: 1px 6px;
   border-radius: 5px;
-  background: color-mix(in srgb, var(--accent) 14%, transparent);
-  color: var(--fg-link, var(--accent));
+  background: var(--accent-soft);
+  color: var(--link);
   font-family: var(--font-mono);
   font-size: var(--fs-small);
 }
-.label {
-  padding: 1px 9px;
+/* Labels keep GitLab's colours; a thin ring keeps a dark one visible on a dark page, a light one on a light page. */
+.label,
+.scopedLabel {
+  display: inline-flex;
   border-radius: 999px;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--fg) 14%, transparent);
   font-size: var(--fs-small);
   font-weight: 500;
+  white-space: nowrap;
+}
+.label {
+  padding: 1px 9px;
+}
+.scopedLabel {
+  overflow: hidden;
+  box-shadow: inset 0 0 0 2px var(--label);
+}
+.labelScope {
+  padding: 1px 6px 1px 9px;
+}
+.labelValue {
+  padding: 1px 9px 1px 6px;
+  color: var(--fg);
 }
 .iconButton {
   display: grid;
@@ -101,17 +123,18 @@
   border: 0;
   border-radius: 6px;
   background: none;
-  color: var(--fg-secondary, var(--fg));
+  color: var(--fg-secondary);
   cursor: pointer;
 }
 .iconButton:hover {
   background: color-mix(in srgb, var(--fg) 10%, transparent);
+  color: var(--fg);
 }
 .button,
 .primary {
   height: 28px;
   padding: 0 12px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-button);
   border-radius: 6px;
   background: color-mix(in srgb, var(--fg) 5%, transparent);
   color: var(--fg);
@@ -123,11 +146,18 @@
 }
 .primary {
   border-color: transparent;
-  background: var(--accent);
-  color: #fff;
+  background: var(--bg-button-primary);
+  color: var(--fg-button-primary);
 }
-.primary:hover {
-  filter: brightness(1.1);
+.primary:hover:not(:disabled) {
+  background: var(--bg-button-primary-hover);
+}
+.button:focus-visible,
+.primary:focus-visible,
+.iconButton:focus-visible,
+.showOlder:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
 }
 .button:disabled,
 .primary:disabled {
@@ -159,14 +189,14 @@
 .side {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: var(--space-3);
 }
 .card,
 .sideCard,
 .thread {
   border: 1px solid var(--border);
   border-radius: 10px;
-  background: var(--bg-elev, color-mix(in srgb, var(--fg) 3%, transparent));
+  background: var(--bg-elev);
 }
 .card {
   padding: 14px 16px;
@@ -175,7 +205,7 @@
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 8px;
+  gap: var(--space-2);
   padding: 12px 14px;
 }
 .h2 {
@@ -192,14 +222,15 @@
   letter-spacing: 0.04em;
 }
 .error {
-  color: var(--fg-error, var(--danger));
+  color: var(--danger);
+  white-space: pre-wrap;
 }
 
 /* People */
 .author {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-2);
   margin-bottom: 6px;
 }
 .name {
@@ -220,7 +251,7 @@
 .related {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--space-1-5);
   margin: 0;
   padding: 0;
   list-style: none;
@@ -228,18 +259,19 @@
 .people li {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-2);
 }
 .link {
   padding: 0;
   border: 0;
   background: none;
-  color: var(--fg-link, var(--accent));
+  color: var(--link);
   font: inherit;
   text-align: start;
   cursor: pointer;
 }
 .link:hover {
+  color: var(--link-hover);
   text-decoration: underline;
 }
 .ref {
@@ -251,7 +283,7 @@
 .ci {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-1-5);
   padding: 3px 10px 3px 6px;
   border: 0;
   border-radius: 999px;
@@ -260,23 +292,31 @@
   font: inherit;
   cursor: pointer;
 }
+/* The status in its tone; a job's name stays in the text colour, its icon in the tone. */
 .ci[data-tone="ok"],
-.job[data-tone="ok"] {
-  color: var(--vcs-added);
+.job[data-tone="ok"] > svg {
+  color: var(--success);
 }
 .ci[data-tone="bad"],
-.job[data-tone="bad"] {
+.job[data-tone="bad"] > svg {
   color: var(--danger);
 }
 .ci[data-tone="busy"],
-.job[data-tone="busy"] {
+.job[data-tone="busy"] > svg {
   color: var(--warning);
 }
+.ci[data-tone="idle"],
+.job[data-tone="idle"] > svg {
+  color: var(--fg-muted);
+}
 .ci[data-tone="ok"] {
-  background: color-mix(in srgb, var(--vcs-added) 16%, transparent);
+  background: color-mix(in srgb, var(--success) 16%, transparent);
 }
 .ci[data-tone="bad"] {
   background: color-mix(in srgb, var(--danger) 16%, transparent);
+}
+.ci[data-tone="busy"] {
+  background: color-mix(in srgb, var(--warning) 16%, transparent);
 }
 .ciStatus {
   font-weight: 600;
@@ -285,7 +325,7 @@
 .stage {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--space-0-5);
   width: 100%;
 }
 .stageName {
@@ -295,14 +335,23 @@
 .job {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-1-5);
   padding: 2px 6px;
   border: 0;
   border-radius: 6px;
   background: none;
+  color: var(--fg);
   font: inherit;
   text-align: start;
   cursor: pointer;
+}
+.job > svg {
+  flex: none;
+}
+.jobName {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .job:hover {
   background: color-mix(in srgb, var(--fg) 8%, transparent);
@@ -311,19 +360,20 @@
 .mergeStatus {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-1-5);
 }
 .approval[data-ok],
 .mergeStatus[data-ok] {
-  color: var(--vcs-added);
+  color: var(--success);
 }
 .mergeStatus:not([data-ok]) {
   color: var(--warning);
 }
 
-/* Markdown */
+/* Markdown: rendered here from GitLab's Markdown (marked + DOMPurify, no inline styles), in the theme's colours. */
 .markdown {
   overflow-wrap: anywhere;
+  user-select: text;
 }
 .markdown > :first-child {
   margin-top: 0;
@@ -332,52 +382,153 @@
   margin-bottom: 0;
 }
 .markdown a {
-  color: var(--fg-link, var(--accent));
+  color: var(--link);
   text-decoration: none;
   cursor: pointer;
 }
 .markdown a:hover {
+  color: var(--link-hover);
   text-decoration: underline;
 }
 .markdown code {
   padding: 1px 5px;
   border-radius: 4px;
   background: color-mix(in srgb, var(--fg) 9%, transparent);
+  color: var(--fg);
   font-family: var(--font-mono);
   font-size: 0.92em;
 }
 .markdown pre {
   overflow-x: auto;
   padding: 10px 12px;
+  border: 1px solid var(--border);
   border-radius: 8px;
-  background: color-mix(in srgb, var(--fg) 6%, transparent);
+  background: var(--bg-editor);
+  color: var(--fg-editor, var(--fg));
+  font-size: var(--fs-code);
+  line-height: 1.45;
 }
 .markdown pre code {
   padding: 0;
   background: none;
+  color: inherit;
+  font-size: inherit;
+  white-space: pre;
 }
-.markdown img {
+.markdown img,
+.markdown video {
   max-width: 100%;
   border-radius: 6px;
 }
 .markdown table {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
   border-collapse: collapse;
 }
 .markdown th,
 .markdown td {
   padding: 4px 10px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-strong);
+}
+.markdown th {
+  background: color-mix(in srgb, var(--fg) 5%, transparent);
+  font-weight: 600;
+}
+.markdown tr:nth-child(even) td {
+  background: color-mix(in srgb, var(--fg) 2.5%, transparent);
+}
+/* Colours written as HTML attributes (the sanitizer keeps them) are for GitLab's light page. */
+.markdown [bgcolor] {
+  background-color: transparent;
+}
+.markdown font[color] {
+  color: inherit;
 }
 .markdown blockquote {
   margin: 8px 0;
   padding-left: 12px;
-  border-left: 3px solid var(--border);
-  color: var(--fg-muted);
+  border-left: 3px solid var(--border-strong);
+  color: var(--fg-secondary);
 }
 .markdown h1,
 .markdown h2,
-.markdown h3 {
+.markdown h3,
+.markdown h4,
+.markdown h5,
+.markdown h6 {
+  margin: 1em 0 0.5em;
+  color: var(--fg-strong);
   font-size: 1.1em;
+  font-weight: 600;
+}
+.markdown h1 {
+  font-size: 1.25em;
+}
+.markdown hr {
+  height: 0;
+  margin: 12px 0;
+  border: 0;
+  border-top: 1px solid var(--border-strong);
+}
+.markdown kbd {
+  padding: 0 5px;
+  border: 1px solid var(--border-strong);
+  border-bottom-width: 2px;
+  border-radius: 4px;
+  background: var(--bg-elev);
+  font-family: var(--font-mono);
+  font-size: 0.88em;
+}
+.markdown mark {
+  padding: 0 2px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--warning) 35%, transparent);
+  color: inherit;
+}
+.markdown details {
+  margin: 8px 0;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.markdown summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.markdown ul:has(> li > input[type="checkbox"]) {
+  padding-left: 1.2em;
+  list-style: none;
+}
+.markdown input[type="checkbox"] {
+  margin: 0 6px 0 -1.2em;
+  accent-color: var(--accent);
+  vertical-align: middle;
+}
+.markdown :global(.katex) {
+  color: inherit;
+}
+/* GitLab's suggestions: the lines they would put in, as added lines. */
+.suggestion {
+  margin: 0 0 0.7em;
+  overflow: hidden;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+}
+.suggestionHead {
+  padding: 4px 12px;
+  border-bottom: 1px solid var(--border);
+  background: color-mix(in srgb, var(--fg) 4%, transparent);
+  color: var(--fg-secondary);
+  font-size: var(--fs-small);
+  font-weight: 600;
+}
+.markdown .suggestion pre {
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  background: var(--diff-inserted);
+  color: var(--fg);
 }
 
 /* Award emojis */
@@ -385,13 +536,13 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-1-5);
   margin-top: 10px;
 }
 .award {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-1);
   height: 26px;
   padding: 0 8px;
   border: 1px solid var(--border);
@@ -433,11 +584,11 @@
   bottom: calc(100% + 4px);
   left: 0;
   display: flex;
-  gap: 2px;
+  gap: var(--space-0-5);
   padding: 4px;
-  border: 1px solid var(--border-popup, var(--border));
+  border: 1px solid var(--border-popup);
   border-radius: 10px;
-  background: var(--bg-elev, var(--bg));
+  background: var(--bg-popup);
   box-shadow: 0 6px 20px rgb(0 0 0 / 0.35);
 }
 .pick {
@@ -457,7 +608,7 @@
 .activity {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: var(--space-3);
   margin: 0;
   padding: 0;
   list-style: none;
@@ -465,18 +616,32 @@
 .system {
   display: flex;
   align-items: flex-start;
-  gap: 8px;
+  gap: var(--space-2);
   padding: 0 6px;
   color: var(--fg-muted);
   font-size: var(--fs-small);
 }
 .system b {
-  color: var(--fg-secondary, var(--fg));
+  color: var(--fg-secondary);
   font-weight: 600;
 }
 .systemText a {
-  color: var(--fg-link, var(--accent));
+  color: var(--link);
   text-decoration: none;
+}
+.showOlder {
+  width: 100%;
+  height: 30px;
+  border: 1px dashed var(--border-strong);
+  border-radius: 8px;
+  background: none;
+  color: var(--fg-secondary);
+  font: inherit;
+  cursor: pointer;
+}
+.showOlder:hover {
+  background: color-mix(in srgb, var(--fg) 5%, transparent);
+  color: var(--fg);
 }
 .systemText code {
   font-family: var(--font-mono);
@@ -496,23 +661,23 @@
 .resolvedBar {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-1-5);
   width: 100%;
   padding: 8px 16px;
   border: 0;
   border-bottom: 1px solid var(--border);
-  background: color-mix(in srgb, var(--vcs-added) 8%, transparent);
-  color: var(--vcs-added);
+  background: color-mix(in srgb, var(--success) 8%, transparent);
+  color: var(--success);
   font: inherit;
   cursor: pointer;
 }
-.resolvedBar .spacer + * {
+.resolvedToggle {
   color: var(--fg-muted);
 }
 .threadActions {
   display: flex;
   align-items: flex-start;
-  gap: 8px;
+  gap: var(--space-2);
   padding: 10px 16px;
   border-top: 1px solid var(--border);
   background: color-mix(in srgb, var(--fg) 2%, transparent);
@@ -523,7 +688,7 @@
   padding: 0 10px;
   border: 1px solid var(--border);
   border-radius: 6px;
-  background: var(--bg-editor, var(--bg));
+  background: var(--bg-field);
   color: var(--fg-muted);
   font: inherit;
   text-align: start;
@@ -537,19 +702,19 @@
 .codePath {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-1-5);
   width: 100%;
   padding: 7px 12px;
   border: 0;
   background: color-mix(in srgb, var(--fg) 4%, transparent);
-  color: var(--fg-secondary, var(--fg));
+  color: var(--fg-secondary);
   font-family: var(--font-mono);
   font-size: var(--fs-small);
   text-align: start;
   cursor: pointer;
 }
 .codePath:hover {
-  color: var(--fg-link, var(--accent));
+  color: var(--link);
 }
 .diff {
   width: 100%;
@@ -558,11 +723,12 @@
   font-size: var(--fs-small);
   table-layout: fixed;
 }
+/* The IDE's diff colours: made for text on them in every theme. */
 .diff tr[data-kind="add"] {
-  background: color-mix(in srgb, var(--vcs-added) 14%, transparent);
+  background: var(--diff-inserted);
 }
 .diff tr[data-kind="del"] {
-  background: color-mix(in srgb, var(--vcs-deleted) 14%, transparent);
+  background: var(--diff-deleted);
 }
 .diff tr[data-target] {
   box-shadow: inset 3px 0 0 var(--accent);
@@ -594,7 +760,7 @@
   display: flex;
   flex: 1;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--space-2);
 }
 .input {
   width: 100%;
@@ -602,7 +768,7 @@
   padding: 8px 10px;
   border: 1px solid var(--border);
   border-radius: 8px;
-  background: var(--bg-editor, var(--bg));
+  background: var(--bg-field);
   color: var(--fg);
   font: inherit;
   resize: vertical;
@@ -614,5 +780,5 @@
 .replyButtons {
   display: flex;
   justify-content: flex-end;
-  gap: 8px;
+  gap: var(--space-2);
 }

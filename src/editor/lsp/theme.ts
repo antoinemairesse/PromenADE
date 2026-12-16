@@ -98,6 +98,7 @@ function semanticAttributes(token: string, fallback: string) {
     "--openidea-token-bg": `var(--syn-${token}-bg, initial)`,
     textDecoration: `var(--syn-${token}-effect, none)`,
     WebkitTextDecoration: `var(--syn-${token}-effect, none)`,
+    textDecorationThickness: `var(--syn-${token}-effect-thickness, auto)`,
   };
 }
 
@@ -117,6 +118,7 @@ function inheritedStyle(token: string, parent: string) {
     ...inlineTokenBackground,
     textDecoration: v("-effect", "none"),
     WebkitTextDecoration: v("-effect", "none"),
+    textDecorationThickness: v("-effect-thickness", "auto"),
   };
 }
 
@@ -132,6 +134,19 @@ function fallbackStyle(token: string, parents: string[]) {
     ...inlineTokenBackground,
     textDecoration: v("-effect", "none"),
     WebkitTextDecoration: v("-effect", "none"),
+    textDecorationThickness: v("-effect-thickness", "auto"),
+  };
+}
+
+/** A reassigned variable: `parents`' style while its own is unset, underlined unless its effect is set. */
+function reassignedStyle(token: string, parents: string[]) {
+  const effect = `var(--syn-${token}-effect, underline var(--fg-faint))`;
+  return {
+    ...fallbackStyle(token, parents),
+    textDecoration: effect,
+    WebkitTextDecoration: effect,
+    textDecorationThickness: `var(--syn-${token}-effect-thickness, auto)`,
+    textUnderlineOffset: "3px",
   };
 }
 
@@ -147,6 +162,7 @@ function staticFieldStyle(tokens: string[]) {
     "--openidea-token-bg": v(chain, "-bg", "initial"),
     textDecoration: v(chain, "-effect", "none"),
     WebkitTextDecoration: v(chain, "-effect", "none"),
+    textDecorationThickness: v(chain, "-effect-thickness", "auto"),
   };
 }
 
@@ -316,6 +332,12 @@ export const lspTheme = EditorView.theme({
   },
   // With documentation the doc view pads its own body and keeps its toolbar at the bottom.
   ".cm-lsp-hover.cm-lsp-hover-doc": { padding: "0" },
+  ".cm-lsp-hover-doc > .cm-lsp-hover-append": {
+    borderTop: "1px solid var(--border-popup)",
+    maxHeight: "min(11rem, 26vh)",
+    overflow: "auto",
+    padding: "var(--space-2)",
+  },
   ".cm-lsp-hover-doc > .cm-lsp-hover-diagnostics": {
     padding: "10px 14px",
     borderBottom: "1px solid var(--border-popup)",
@@ -456,6 +478,13 @@ export const lspTheme = EditorView.theme({
     "--lsp-occurrence-bg": "var(--bg-identifier-under-caret-write, color-mix(in srgb, var(--danger) 12%, transparent))",
   },
   ".cm-line.cm-lsp-occurrence": { backgroundColor: "var(--lsp-occurrence-bg)" },
+  // A fold hiding a usage: its placeholder takes the usage colour.
+  ".cm-foldPlaceholder.cm-lsp-fold-occurrence": {
+    backgroundColor: "var(--bg-identifier-under-caret, color-mix(in srgb, var(--accent) 14%, transparent))",
+  },
+  ".cm-foldPlaceholder.cm-lsp-fold-occurrence-write": {
+    backgroundColor: "var(--bg-identifier-under-caret-write, color-mix(in srgb, var(--danger) 12%, transparent))",
+  },
   "span.cm-lsp-occurrence": inlineBackground("var(--lsp-occurrence-bg)"),
   // Text fill, not `color`: it reaches the syntax and semantic spans nested inside, and with the
   // variable unset the declaration drops, so they keep their own colours.
@@ -620,6 +649,8 @@ export const lspTheme = EditorView.theme({
     ...semanticStyle("python-docstring-tag", "doc-comment-tag"),
     textDecoration: "var(--syn-python-docstring-tag-effect, var(--syn-doc-comment-tag-effect, none))",
     WebkitTextDecoration: "var(--syn-python-docstring-tag-effect, var(--syn-doc-comment-tag-effect, none))",
+    textDecorationThickness:
+      "var(--syn-python-docstring-tag-effect-thickness, var(--syn-doc-comment-tag-effect-thickness, auto))",
   },
   ".cm-sem-python-docstring-keyword": semanticStyle("python-docstring-keyword", "doc-comment-tag-value"),
   ".cm-sem-python-bytes": semanticStyle("python-bytes", "string"),
@@ -654,6 +685,8 @@ export const lspTheme = EditorView.theme({
   ".cm-sem-csharp-struct": inheritedStyle("csharp-struct", "type"),
   ".cm-sem-csharp-type-parameter": inheritedStyle("csharp-type-parameter", "type"),
   ".cm-sem-csharp-predefined-type": inheritedStyle("csharp-predefined-type", "keyword"),
+  // Rider's C# Control flow keyword: unset, it keeps the keyword colour.
+  ".cm-sem-csharp-control-flow": inheritedStyle("csharp-control-flow", "keyword"),
   // IDEA colours declarations, calls stay (nearly) plain text.
   ".cm-sem-function": semanticStyle("function-call", "function"),
   // Keep role selectors at one class so static/deprecated modifiers can override their styles.
@@ -688,13 +721,38 @@ export const lspTheme = EditorView.theme({
   ".cm-sem-keyword": semanticStyle("keyword", "keyword"),
   // Before the builtin rule: library globals (`print`, `string`) keep the predefined colour.
   ".cm-sem-global:where(:not(.cm-sem-function))": semanticStyle("global", "variable"),
+  // WebStorm's Exported variable: unset, it keeps the variable style.
+  ".cm-sem-js-exported-variable": inheritedStyle("javascript-exported-variable", "variable"),
   ".cm-sem-builtin:where(:not(.cm-sem-function))": semanticStyle("builtin", "variable"),
   ".cm-sem-builtin:where(.cm-sem-type)": inheritedStyle("builtin-type", "builtin"),
   ".cm-sem-builtin.cm-sem-python-builtin": semanticStyle("python-builtin", "builtin"),
+  ".cm-sem-php-named-argument": inheritedStyle("php-named-argument", "param"),
+  ".cm-sem-php-this": inheritedStyle("php-this", "param"),
+  ".cm-sem-php-promoted-property": inheritedStyle("php-promoted-property", "param"),
+  ".cm-sem-php-attribute-bracket": inheritedStyle("php-attribute-bracket", "decorator"),
+  ".cm-sem-php-cast": fallbackStyle("php-cast", ["builtin-type", "builtin"]),
   ".cm-sem-go-package": semanticStyle("go-package", "namespace"),
   ".cm-sem-go-type": semanticStyle("go-type", "type"),
   ".cm-sem-go-call": semanticStyle("go-call", "function-call"),
+  ".cm-sem-rust-macro": inheritedStyle("rust-macro", "decorator"),
+  ".cm-sem-rust-self": inheritedStyle("rust-self", "keyword"),
+  ".cm-sem-rust-enum": inheritedStyle("rust-enum", "type"),
+  ".cm-sem-rust-enum-variant": inheritedStyle("rust-enum-variant", "constant"),
+  ".cm-sem-rust-trait": inheritedStyle("rust-trait", "type"),
+  ".cm-sem-rust-type-parameter": inheritedStyle("rust-type-parameter", "type"),
+  ".cm-sem-rust-lifetime": inheritedStyle("rust-lifetime", "decorator"),
+  ".cm-sem-rust-doc-comment": semanticStyle("doc-comment", "comment"),
+  // RustRover's trait methods (`into`, `to_string`): italic in the function colour.
+  ".cm-sem-rust-trait-method": { fontStyle: "italic" },
   ".cm-sem-static": { fontStyle: "var(--syn-static-italic, italic)" },
+  ".cm-sem-php-class-constant": {
+    ...inheritedStyle("php-class-constant", "constant"),
+    fontStyle: "var(--syn-php-class-constant-italic, var(--syn-constant-italic, italic))",
+  },
+  ".cm-sem-php-enum-case": {
+    ...inheritedStyle("php-enum-case", "constant"),
+    fontStyle: "var(--syn-php-enum-case-italic, var(--syn-constant-italic, italic))",
+  },
   ".cm-sem-property.cm-sem-static, .cm-sem-property.cm-sem-static *": {
     color: "var(--syn-static-property, var(--syn-property))",
     fontStyle: "var(--syn-static-property-italic, var(--syn-static-italic, italic))",
@@ -702,6 +760,7 @@ export const lspTheme = EditorView.theme({
     "--openidea-token-bg": "var(--syn-static-property-bg, initial)",
     textDecoration: "var(--syn-static-property-effect, none)",
     WebkitTextDecoration: "var(--syn-static-property-effect, none)",
+    textDecorationThickness: "var(--syn-static-property-effect-thickness, auto)",
   },
   // IntelliJ's Java › Class Fields: unset, a final field keeps its field's style, and a field keeps
   // the Language Defaults instance / static field style.
@@ -720,6 +779,9 @@ export const lspTheme = EditorView.theme({
     textDecorationColor: "var(--fg-faint)",
     textUnderlineOffset: "3px",
   },
+  // Java › Reassigned local variable / parameter (Color Scheme): unset, the variable's own style, underlined.
+  ".cm-sem-java-reassigned-local": reassignedStyle("java-reassigned-local", ["variable"]),
+  ".cm-sem-java-reassigned-parameter": reassignedStyle("java-reassigned-parameter", ["param", "variable"]),
   ".cm-sem-python-local-variable": semanticStyle("python-local-variable", "variable"),
   ".cm-sem-global.cm-sem-python-global-variable": semanticStyle("python-global-variable", "global"),
   ".cm-sem-python-instance-attribute": semanticStyle("python-instance-attribute", "property"),

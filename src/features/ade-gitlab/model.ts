@@ -12,6 +12,8 @@ export interface GitLabProject {
 }
 
 export interface GLUser {
+  /** Set by the REST API; the list filters need it (`author_id`, `reviewer_id`…). */
+  id?: number;
   name: string;
   username: string;
   avatar_url?: string | null;
@@ -92,9 +94,54 @@ export const projectPath = (p: Pick<GitLabProject, "path">) => `projects/${encod
 
 const listPath = (kind: GLKind) => (kind === "mr" ? "merge_requests" : "issues");
 
-/** The open merge requests or issues, most recently updated first. */
-export const openItemsPath = (p: GitLabProject, kind: GLKind) =>
-  `${projectPath(p)}/${listPath(kind)}?state=opened&order_by=updated_at&sort=desc&per_page=50`;
+/** One page of the list: hundreds of open items are loaded a page at a time. */
+export const PER_PAGE = 50;
+
+/** Whose merge requests or issues the list shows: everyone's, or the signed-in user's. */
+export type GLFilter = "all" | "author" | "assignee" | "reviewer";
+
+/** The filters each list offers (issues have no reviewers). */
+export const FILTERS: Record<GLKind, readonly GLFilter[]> = {
+  mr: ["all", "author", "assignee", "reviewer"],
+  issue: ["all", "author", "assignee"],
+};
+
+const FILTER_PARAM: Record<Exclude<GLFilter, "all">, string> = {
+  author: "author_id",
+  assignee: "assignee_id",
+  reviewer: "reviewer_id",
+};
+
+export interface ListQuery {
+  /** Searched by the instance in titles and descriptions. */
+  search?: string;
+  filter?: GLFilter;
+  /** The signed-in user's id, for the filters other than `all`. */
+  userId?: number | null;
+  /** 1-based. */
+  page?: number;
+}
+
+/**
+ * A page of the open merge requests or issues, most recently updated first: searched and
+ * filtered by the instance, so only what is shown is fetched.
+ */
+export function itemsPath(p: GitLabProject, kind: GLKind, query: ListQuery = {}): string {
+  const { search = "", filter = "all", userId = null, page = 1 } = query;
+  let path = `${projectPath(p)}/${listPath(kind)}?state=opened&order_by=updated_at&sort=desc&per_page=${PER_PAGE}`;
+  if (page > 1) path += `&page=${page}`;
+  if (search.trim()) path += `&search=${encodeURIComponent(search.trim())}`;
+  if (filter !== "all" && FILTERS[kind].includes(filter) && userId != null)
+    path += `&${FILTER_PARAM[filter]}=${userId}`;
+  return path;
+}
+
+/** The first page of the open merge requests or issues. */
+export const openItemsPath = (p: GitLabProject, kind: GLKind) => itemsPath(p, kind);
+
+/** The open merge request of a source branch (at most one is open per branch). */
+export const branchMergeRequestPath = (p: GitLabProject, branch: string) =>
+  `${projectPath(p)}/merge_requests?state=opened&source_branch=${encodeURIComponent(branch)}&per_page=1`;
 
 /** `!12` for a merge request, `#12` for an issue. */
 export const reference = (kind: GLKind, iid: number) => `${kind === "mr" ? "!" : "#"}${iid}`;

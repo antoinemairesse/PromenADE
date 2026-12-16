@@ -5,7 +5,8 @@ import { LanguageDescription, ensureSyntaxTree, foldable, indentUnit, type Langu
 import { describe, expect, it } from "vitest";
 import { getIndentation } from "@codemirror/language";
 import { highlightTree, tagHighlighter, tags as t } from "@lezer/highlight";
-import { logWarning } from "./highlight";
+import { TreeFragment } from "@lezer/common";
+import { logWarning, rustMacro, rustSelf } from "./highlight";
 import { commentTokens, fencedCodeMode, findLanguageDescription, loadSupport } from "./languages";
 
 describe("language modes", () => {
@@ -149,6 +150,38 @@ describe("language modes", () => {
     ensureSyntaxTree(updateState, updateState.doc.length, 1000);
     const subquery = foldable(updateState, updateState.doc.line(3).from, updateState.doc.line(3).to)!;
     expect(updateState.sliceDoc(subquery.from, subquery.to)).toBe("SELECT id\n  FROM s");
+  });
+
+  it("colours PHP attribute names as Metadata and leaves their arguments alone", async () => {
+    const support = await loadSupport(findLanguageDescription("PHP", "/tmp/palette.php")!);
+    const source = "<?php #[ORM\\Column(length: 50), Id] class A {}";
+    const found: Array<[string, string]> = [];
+    highlightTree(
+      support!.language.parser.parse(source),
+      tagHighlighter([
+        { tag: t.annotation, class: "meta" },
+        { tag: t.namespace, class: "namespace" },
+        { tag: t.number, class: "number" },
+        { tag: [t.punctuation, t.operator], class: "punct" },
+      ]),
+      // A tag set twice (inherited and own) repeats its class.
+      (from, to, style) => found.push([source.slice(from, to), [...new Set(style.split(" "))].join(" ")]),
+    );
+    expect(found).toEqual([
+      ["#[", "meta"],
+      ["ORM", "meta"],
+      ["\\", "meta"],
+      ["Column", "meta"],
+      ["(", "punct"],
+      [":", "punct"],
+      ["50", "number"],
+      [")", "punct"],
+      [",", "punct"],
+      ["Id", "meta"],
+      ["]", "meta"],
+      ["{", "punct"],
+      ["}", "punct"],
+    ]);
   });
 
   it("distinguishes PHP classes, method declarations and fields for imported schemes", async () => {
@@ -468,6 +501,69 @@ describe("language modes", () => {
     expect(unexpected).toEqual([]);
   });
 
+  it.each(["js", "mjs", "cjs"])("keeps highlighting a .%s file after a Flow-style generic", async (extension) => {
+    const support = await loadSupport(findLanguageDescription("JavaScript", `/p/generic.${extension}`)!);
+    const source = [
+      "class A {",
+      "  create(data: string): Promise<number> {",
+      '    const x = "hello";',
+      "    return 1;",
+      "  }",
+      "}",
+    ].join("\n");
+    const found: string[] = [];
+    highlightTree(
+      support!.language.parser.parse(source),
+      tagHighlighter([
+        { tag: t.keyword, class: "keyword" },
+        { tag: t.string, class: "string" },
+        { tag: t.number, class: "number" },
+        { tag: t.typeName, class: "type" },
+      ]),
+      (from, to) => found.push(source.slice(from, to)),
+    );
+    // A `<number>` read as a JSX tag used to swallow the rest of the file.
+    expect(found).toEqual(["class", "string", "Promise", "const", '"hello"', "return", "1"]);
+  });
+
+  it("re-parses .js incrementally across the JSX dialect switch", async () => {
+    const support = await loadSupport(findLanguageDescription("JavaScript", "/p/generic.js")!);
+    const source = [
+      "class A {",
+      "  create(data: string): Promise<number> {",
+      '    const x = "hello";',
+      "    return 1;",
+      "  }",
+      "}",
+    ].join("\n");
+    const parser = support!.language.parser;
+    const at = source.length;
+    const insert = "\nconst el = <div>text</div>;";
+    const edited = source + insert;
+    // The first tree comes from the plain-JS parser (no close marker); adding one switches dialects.
+    const fragments = TreeFragment.applyChanges(TreeFragment.addTree(parser.parse(source)), [
+      { fromA: at, toA: at, fromB: at, toB: at + insert.length },
+    ]);
+    let incremental = null;
+    const parse = parser.startParse(edited, fragments);
+    for (;;) {
+      incremental = parse.advance();
+      if (incremental) break;
+    }
+    expect(incremental!.toString()).toBe(parser.parse(edited).toString());
+    // And back: removing the marker switches the other way.
+    const back = TreeFragment.applyChanges(TreeFragment.addTree(incremental!), [
+      { fromA: at, toA: at + insert.length, fromB: at, toB: at },
+    ]);
+    let restored = null;
+    const restore = parser.startParse(source, back);
+    for (;;) {
+      restored = restore.advance();
+      if (restored) break;
+    }
+    expect(restored!.toString()).toBe(parser.parse(source).toString());
+  });
+
   it("preserves TypeScript angle assertions and generic arrow functions", async () => {
     const support = await loadSupport(findLanguageDescription("TypeScript", "/p/example.ts")!);
     const source = "const item = <Item>value; const identity = <T>(value: T): T => value;";
@@ -585,6 +681,22 @@ describe("language modes", () => {
         ).toEqual(expected.map((word) => [word, "keyword"]));
       }),
     );
+  });
+
+  it("tags Rust's macros and `self` for their own RustRover colours", async () => {
+    const support = await loadSupport(findLanguageDescription("Rust", "/p/a.rs")!);
+    const doc = 'impl A { fn m(&self) { println!("{}", self.a); std::vec![1]; let b = !true; } }';
+    const found: string[] = [];
+    highlightTree(
+      support!.language.parser.parse(doc),
+      tagHighlighter([
+        { tag: rustMacro, class: "macro" },
+        { tag: rustSelf, class: "self" },
+      ]),
+      (from, to, style) => found.push(`${doc.slice(from, to)}:${style}`),
+    );
+    // Macro arguments are token trees to the grammar: `self` there takes no colour of its own.
+    expect(found).toEqual(["self:self", "println:macro", "!:macro", "vec:macro", "!:macro"]);
   });
 
   it("leaves Java statement labels uncoloured, unlike JavaScript's", async () => {
@@ -853,6 +965,37 @@ describe("language modes", () => {
     );
     expect(found.filter((f) => f.endsWith(":emphasis"))).toEqual(["_it_:emphasis"]);
     expect(found).not.toContain("yes:keyword");
+  });
+});
+
+describe("JSON comment tokens", () => {
+  it.each([
+    ["package.json", true],
+    ["settings.JSON", true],
+    ["events.jsonl", false],
+    ["events.ndjson", false],
+    ["bundle.json.map", false],
+    ["composer.lock", false],
+  ])("scopes the comment commands for %s", async (basename, allowsComments) => {
+    const path = `/p/${basename}`;
+    const support = await loadSupport(findLanguageDescription("JSON", path)!);
+    const tokens = commentTokens(
+      {
+        id: "json",
+        name: "JSON",
+        extensions: ["json"],
+        uiMode: "JSON",
+        lineComment: "//",
+        blockComment: ["/*", "*/"],
+        indent: { tabSize: 2, insertSpaces: true },
+      },
+      "json",
+      path,
+    );
+    const state = EditorState.create({ doc: "{}", extensions: [support!, tokens] });
+    expect(state.languageDataAt("commentTokens", 0)).toEqual(
+      allowsComments ? [{ line: "//", block: { open: "/*", close: "*/" } }] : [],
+    );
   });
 });
 

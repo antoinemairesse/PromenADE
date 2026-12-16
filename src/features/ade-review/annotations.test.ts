@@ -70,7 +70,7 @@ describe("annotations in the editor", () => {
     await flush();
     expect(toggleAnnotationsAt(PATH, 3)).toBe(true);
     await flush();
-    expect(blocks().map((b) => b.querySelector(".ade-annotation-text")?.textContent)).toEqual(["a"]);
+    expect(blocks().map((b) => b.querySelector(".ade-annotation-text")?.textContent?.trim())).toEqual(["a"]);
     expect(toggleAnnotationsAt(PATH, 2)).toBe(true);
     await flush();
     expect(blocks()).toEqual([]);
@@ -84,7 +84,7 @@ describe("annotations in the editor", () => {
     view.dispatch({ selection: { anchor: 0 } });
     lineEl(1).dispatchEvent(new MouseEvent("click", { bubbles: true, button: 0, detail: 1 }));
     await flush();
-    expect(blocks().map((b) => b.querySelector(".ade-annotation-text")?.textContent)).toEqual(["b"]);
+    expect(blocks().map((b) => b.querySelector(".ade-annotation-text")?.textContent?.trim())).toEqual(["b"]);
   });
 
   it("renders its text as Markdown, sanitized", async () => {

@@ -19,7 +19,7 @@ import { HomeEditor } from "./HomeEditor";
 import { activate } from "./index";
 import { SESSION_KIND, sessionKey } from "./model";
 import { SessionEditor } from "./SessionEditor";
-import { HOME, connect, refreshModelsForProvider, savedDraft, updateComposer, useAgents } from "./store";
+import { HOME, connect, refreshModelsForProvider, savedDraft, updateComposer, updateDraft, useAgents } from "./store";
 
 const backend = vi.hoisted(() => ({
   activeInput: null as EditorInput | null,
@@ -131,6 +131,7 @@ let dispose: () => void;
 let previousProject: ProjectInfo | null;
 
 beforeEach(async () => {
+  localStorage.clear();
   vi.clearAllMocks();
   mockWindows("main");
   mockIPC(() => undefined, { shouldMockEvents: true });
@@ -159,6 +160,15 @@ afterEach(async () => {
   vi.useRealTimers();
   await vi.dynamicImportSettled();
   clearMocks();
+});
+
+it("shares only the catalog's model option with a new project", async () => {
+  backend.providers[0]!.config = [option("catalog-model", "model", ["big", "small"])];
+  await connect();
+  updateDraft({ config: { "catalog-model": "small", mode: "bypassPermissions" } });
+  useProject.setState({ project: { root: "/other", trusted: true } as ProjectInfo });
+  await connect();
+  expect(useAgents.getState().draft.config).toEqual({ "catalog-model": "small" });
 });
 
 it("refreshes an existing chat's searchable model choices and switches through its own option", async () => {
@@ -192,7 +202,10 @@ it("refreshes an existing chat's searchable model choices and switches through i
   await connect();
   const draft = useAgents.getState().draft;
   const fresh = catalog("second", {
-    config: [option("catalog-model", "model", ["fresh"]), option("catalog-only", "context_tier", ["large"])],
+    config: [
+      option("catalog-model", "model", ["fresh", ...Array.from({ length: 8 }, (_, i) => `extra-${i}`)]),
+      option("catalog-only", "context_tier", ["large"]),
+    ],
     thoughtLevels: { old: [option("catalog-effort", "thought_level", ["max"])] },
   });
   backend.refresh.mockRejectedValueOnce(new Error("discovery offline"));

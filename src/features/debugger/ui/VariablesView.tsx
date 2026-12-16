@@ -3,7 +3,17 @@ import { readClipboardPlainText, writeClipboardText } from "@/platform/clipboard
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import clsx from "clsx";
 import { call, commands, type DebugSessionId, type Variable } from "@/platform/ipc";
-import { Dialog, Icon, Tree, acquirePopup, showContextMenu, type MenuItem, type TreeHandle } from "@/ui";
+import {
+  Dialog,
+  Icon,
+  Tree,
+  acquirePopup,
+  selectableText,
+  showContextMenu,
+  useSelectionBoundary,
+  type MenuItem,
+  type TreeHandle,
+} from "@/ui";
 import { formatMessage, tx } from "@/platform/i18n";
 import { fontWeightOf } from "@/platform/editorSettings";
 import { resolveMonoFont } from "@/platform/fonts";
@@ -25,6 +35,7 @@ import {
   setVariableValue,
   useDebug,
 } from "../state";
+import { shortcutLabel } from "@/platform/keymap";
 import { blurDebugView, focusDebugView } from "./focusedView";
 import { openTableView } from "./popoverStore";
 import { isTableType } from "../tableView";
@@ -376,12 +387,19 @@ export function VariablesView({
     const node = await resolve(row);
     let text = node.value;
     const paused = session != null ? useDebug.getState().sessions[session] : undefined;
-    if (paused?.status === "paused" && node.reference <= 0 && node.evaluateName) {
-      // A long string arrives cut short; evaluating it for the clipboard returns all of it.
-      text = await evaluate(node.evaluateName, "clipboard", paused).then(
-        (v) => v.value || text,
-        () => text,
-      );
+    // A long string, or a structure's summary, arrives cut short; evaluating it for the
+    // clipboard returns all of it (a structure only where the adapter has a clipboard form).
+    const clipboard =
+      paused?.status === "paused" &&
+      !!node.evaluateName &&
+      (node.reference <= 0 || sessionSupports("clipboardContext", paused))
+        ? await evaluate(node.evaluateName, "clipboard", paused).then(
+            (v) => v.value || null,
+            () => null,
+          )
+        : null;
+    if (clipboard != null) {
+      text = clipboard;
     } else if (session != null && node.reference > 0) {
       try {
         text = await valueText(node, (ref) => call(commands.debugVariables(session, ref)));
@@ -463,7 +481,11 @@ export function VariablesView({
 
     items.push(
       { kind: "separator" },
-      { label: "Jump to Source", shortcut: "F4", run: () => void jumpToDeclaration(node) },
+      {
+        label: "Jump to Source",
+        shortcut: shortcutLabel("debug.jumpToSource", "F4"),
+        run: () => void jumpToDeclaration(node),
+      },
     );
     showContextMenu(e, items);
   };
@@ -489,6 +511,7 @@ export function VariablesView({
       }}
     >
       <Tree<VarNode>
+        jumpToSourceAction="debug.jumpToSource"
         roots={nodes}
         getKey={(n) => n.key}
         getLabel={(n) => n.name}
@@ -531,6 +554,24 @@ function pausedIn(session: DebugSessionId | null) {
   return s?.status === "paused" ? rootOf(s) : null;
 }
 
+function valueContents(text: string) {
+  const runLength = 2_048;
+  if (text.length <= runLength) return text;
+  // WebKit can underestimate a long unwrapped run's scrollable width. Inline spans
+  // keep the runs short while preserving the original lines and selectable text.
+  const graphemes = new Intl.Segmenter().segment(text);
+  const runs = [];
+  let start = 0;
+  while (start + runLength < text.length) {
+    const boundary = graphemes.containing(start + runLength)!;
+    const end = boundary.index > start ? boundary.index : boundary.index + boundary.segment.length;
+    runs.push(<span key={start}>{text.slice(start, end)}</span>);
+    start = end;
+  }
+  runs.push(<span key={start}>{text.slice(start)}</span>);
+  return runs;
+}
+
 /**
  * View: the whole value in a popup that a click outside closes. Adapters cut long strings
  * short in variables; the value is evaluated again as for copying (`clipboard`), which
@@ -546,6 +587,8 @@ function ValueDialog({
   onClose: () => void;
 }) {
   const [value, setValue] = useState(node.value);
+  const valueRef = useRef<HTMLPreElement>(null);
+  useSelectionBoundary(valueRef);
   const editor = useProject((s) => s.settings?.editor);
   const { family, size } = resolveMonoFont(undefined, editor);
   useEffect(() => {
@@ -561,6 +604,7 @@ function ValueDialog({
     };
   }, [node, session]);
   const text = classifyValue(value, node.typeName) === "string" ? stringText(value) : value;
+  const contents = useMemo(() => valueContents(text), [text]);
   return (
     <Dialog
       open
@@ -576,7 +620,8 @@ function ValueDialog({
       className={styles.valuePopup}
     >
       <pre
-        className={styles.valuePopupValue}
+        ref={valueRef}
+        className={clsx(styles.valuePopupValue, selectableText)}
         role="region"
         aria-label={tx("Value")}
         tabIndex={0}
@@ -589,7 +634,7 @@ function ValueDialog({
           tabSize: editor?.tabSize || 4,
         }}
       >
-        {text}
+        {contents}
       </pre>
     </Dialog>
   );

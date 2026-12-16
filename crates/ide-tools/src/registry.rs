@@ -467,6 +467,27 @@ pub static TOOLS: &[ToolSpec] = &[
         homepage: "https://github.com/bash-lsp/bash-language-server",
         needs: &[],
     },
+    // Rust linter/formatter for bash, zsh and POSIX sh; `shuck server` speaks LSP over stdio.
+    ToolSpec {
+        name: "shuck",
+        display: "shuck (Shell)",
+        kind: LanguageServer,
+        commands: &["shuck"],
+        method: Method::Release {
+            source: ReleaseSource::GitHub { repo: "ewhauser/shuck" },
+            assets: &[
+                rule(Mac, Arm64, "shuck-cli-aarch64-apple-darwin.tar.xz"),
+                rule(Linux, Arm64, "shuck-cli-aarch64-unknown-linux-gnu.tar.xz"),
+                rule(Linux, X64, "shuck-cli-x86_64-unknown-linux-gnu.tar.xz"),
+                rule(Windows, X64, "shuck-cli-x86_64-pc-windows-msvc.zip"),
+            ],
+            locate: &["shuck"],
+        },
+        fallback: None,
+        version: ver("shuck"),
+        homepage: "https://github.com/ewhauser/shuck",
+        needs: &[],
+    },
     ToolSpec {
         name: "yaml-language-server",
         display: "YAML Language Server",
@@ -907,6 +928,28 @@ pub static TOOLS: &[ToolSpec] = &[
         needs: &[],
     },
     ToolSpec {
+        name: "ols",
+        display: "OLS (Odin)",
+        kind: LanguageServer,
+        commands: &["ols"],
+        method: Method::Release {
+            source: ReleaseSource::GitHub { repo: "DanielGavin/ols" },
+            assets: &[
+                rule(Mac, Arm64, "ols-arm64-darwin.zip"),
+                rule(Mac, X64, "ols-x86_64-darwin.zip"),
+                rule(Linux, X64, "ols-x86_64-unknown-linux-gnu.zip"),
+                rule(Linux, Arm64, "ols-arm64-unknown-linux-gnu.zip"),
+                rule(Windows, X64, "ols-x86_64-pc-windows-msvc.zip"),
+            ],
+            // The release names the program after its platform: `ols-x86_64-pc-windows-msvc.exe`.
+            locate: &["ols", "ols-*"],
+        },
+        fallback: None,
+        version: Some(("ols", &["version"])),
+        homepage: "https://github.com/DanielGavin/ols",
+        needs: &[],
+    },
+    ToolSpec {
         name: "terraform-ls",
         display: "Terraform Language Server",
         kind: LanguageServer,
@@ -1067,13 +1110,14 @@ pub static TOOLS: &[ToolSpec] = &[
         // Equinox removed getModuleClassLoader(boolean), breaking lombok.config lookup (lombok#4059);
         // ECJ 3.46.200 keeps the constructor call in a constructor's statements, which
         // @SneakyThrows / @NonNull must not wrap or precede (lombok#4089).
-        // Builders on compact record constructors need the patch in java/lombok/patches.
+        // Builders on compact record constructors and @SneakyThrows on interface methods need the
+        // patches in java/lombok/patches.
         // Return to Maven Central once an official release includes all of these fixes.
         // Source commit, build instructions and checksum: java/lombok/README.md.
         method: Method::Bundled {
-            filename: "lombok-1.18.48-openidea.3.jar",
-            version: "1.18.48-openidea.3",
-            bytes: include_bytes!("../../../java/lombok/lombok-1.18.48-openidea.3.jar"),
+            filename: "lombok-1.18.48-openidea.4.jar",
+            version: "1.18.48-openidea.4",
+            bytes: include_bytes!("../../../java/lombok/lombok-1.18.48-openidea.4.jar"),
         },
         fallback: None,
         version: V,
@@ -1463,6 +1507,66 @@ pub static TOOLS: &[ToolSpec] = &[
         homepage: "https://csharpier.com",
         needs: &[],
     },
+    // Opens .NET assemblies: their types, decompiled C# and IL (the IDE runs it, not a server).
+    ToolSpec {
+        name: "ilspycmd",
+        display: "ILSpy (ilspycmd)",
+        kind: Cli,
+        commands: &["ilspycmd"],
+        method: Method::DotnetTool { package: "ilspycmd", prerelease: false, min_sdk: 10 },
+        fallback: None,
+        version: V,
+        homepage: "https://github.com/icsharpcode/ILSpy",
+        needs: &[],
+    },
+    // Runs T4 templates (`.tt`) in the Build window (the IDE runs it, not a server).
+    ToolSpec {
+        name: "t4",
+        display: "T4 (dotnet-t4)",
+        kind: Cli,
+        commands: &["t4"],
+        method: Method::DotnetTool { package: "dotnet-t4", prerelease: false, min_sdk: 0 },
+        fallback: None,
+        version: V,
+        homepage: "https://github.com/mono/t4",
+        needs: &[],
+    },
+    // Run with Profiler for .NET projects: CPU samples as a speedscope file.
+    ToolSpec {
+        name: "dotnet-trace",
+        display: "dotnet-trace",
+        kind: Cli,
+        commands: &["dotnet-trace"],
+        method: Method::DotnetTool { package: "dotnet-trace", prerelease: false, min_sdk: 8 },
+        fallback: None,
+        version: Some(("dotnet-trace", &["--version"])),
+        homepage: "https://github.com/dotnet/diagnostics",
+        needs: &[],
+    },
+    // .NET Counters of a running .NET program.
+    ToolSpec {
+        name: "dotnet-counters",
+        display: "dotnet-counters",
+        kind: Cli,
+        commands: &["dotnet-counters"],
+        method: Method::DotnetTool { package: "dotnet-counters", prerelease: false, min_sdk: 8 },
+        fallback: None,
+        version: V,
+        homepage: "https://github.com/dotnet/diagnostics",
+        needs: &[],
+    },
+    // Heap snapshots of a running .NET program.
+    ToolSpec {
+        name: "dotnet-gcdump",
+        display: "dotnet-gcdump",
+        kind: Cli,
+        commands: &["dotnet-gcdump"],
+        method: Method::DotnetTool { package: "dotnet-gcdump", prerelease: false, min_sdk: 8 },
+        fallback: None,
+        version: V,
+        homepage: "https://github.com/dotnet/diagnostics",
+        needs: &[],
+    },
     ToolSpec {
         name: "fsautocomplete",
         display: "FsAutoComplete (F#)",
@@ -1480,8 +1584,17 @@ pub static TOOLS: &[ToolSpec] = &[
 pub const PLUGIN_HOSTS: &[(&str, &str)] =
     &[("lombok", "jdtls"), ("css-modules-kit", "vtsls"), ("typescript-styled-plugin", "vtsls")];
 
-/// Command-line tools the IDE runs on one language's files, listed with that language.
-pub const LANGUAGE_CLIS: &[(&str, &str)] = &[("swiftlint", "Swift"), ("csharpier", "C#")];
+/// Command-line tools the IDE runs on one language's files or programs (dotnet-trace,
+/// dotnet-counters and dotnet-gcdump inspect a .NET program), listed with that language.
+pub const LANGUAGE_CLIS: &[(&str, &str)] = &[
+    ("swiftlint", "Swift"),
+    ("csharpier", "C#"),
+    ("ilspycmd", "C#"),
+    ("t4", "T4 Template"),
+    ("dotnet-trace", "C#"),
+    ("dotnet-counters", "C#"),
+    ("dotnet-gcdump", "C#"),
+];
 
 pub fn find(name: &str) -> Option<&'static ToolSpec> {
     TOOLS.iter().find(|t| t.name == name)

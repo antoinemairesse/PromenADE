@@ -3,8 +3,12 @@
  * (one Run tool window tab each). Output streams through a Channel into a
  * per-session `ConsoleModel`, batched per animation frame.
  */
+import { withMavenRunnerToggles } from "@/platform/buildModel";
 import { withRunTarget } from "@/platform/runTargetSelection";
+import { onFlutterDevice, sameRunInstance } from "@/workbench/flutterDevices";
 import { notifyCwdError, withExpandedCwd } from "./cwdMacros";
+import { chosenDevice, onDevice } from "./devices";
+import { ANDROID_KIND, androidRecovery, offerLogcat } from "./androidType";
 import { create } from "zustand";
 import { Channel } from "@tauri-apps/api/core";
 import {
@@ -41,6 +45,7 @@ import {
   toolWindowService,
   useDebugRunSessions,
 } from "@/workbench/contributions";
+import { expireAspireDashboard, watchAspireDashboard } from "@/workbench/aspireDashboard";
 import { applyBuildPolicyToCommand } from "./buildCommand";
 import { ConsoleModel } from "./console";
 import { jvmFrameTarget } from "./links";
@@ -51,6 +56,7 @@ import {
   TestResults,
   withTestReporting,
   type TestEvent,
+  type TestNode,
   type TestOutputParser,
 } from "./testing";
 import { PluginTestOutput } from "./testing/plugin";
@@ -68,6 +74,7 @@ import { recordTestStates } from "./testing/states";
 import { packageScript, watchLaunch } from "./testing/watch";
 import { failedTestPaths, leafTestPaths, rerunFailedConfigs, testsConfigs } from "./testing/rerun";
 import { testsBySubproject } from "./testing/gradleSubprojects";
+import { followsVariant, withChosenVariant } from "./androidVariantRun";
 import {
   snapshotFailures,
   snapshotRunner,
@@ -76,7 +83,14 @@ import {
   targetNodes,
 } from "./testing/snapshots";
 import type { StateQuery } from "./testing/states";
-import { buildCMake, isCMakeBuild } from "./cmake";
+import {
+  buildCMake,
+  cmakeChooserConfigs,
+  cmakeCompanionBuilds,
+  isCMakeBuild,
+  isCMakeProjectConfig,
+  isCMakeTargetBuild,
+} from "./cmake";
 import { compoundChildren, uniqueName } from "./configs";
 import { remoteLabel, startWithRemedies } from "./remote";
 import { TerminalOutput } from "./terminalOutput";
@@ -95,7 +109,7 @@ import {
 import { gradleBootLaunch, gradleDelegation, gradleTestLaunch } from "./gradleRun";
 import { openUrl } from "./navigate";
 import { tx, txPart } from "@/platform/i18n";
-import { followLaunchBuild } from "@/features/build/store";
+import { followLaunchBuild } from "@/workbench/contributions";
 import { UNITY_CONFIG_KIND } from "./unity";
 
 /** The permanent "Current File" pseudo-configuration of the chooser (runs the active file's context). */
@@ -197,6 +211,8 @@ interface RunState {
   recent: string[];
   /** The chooser's "All Configurations" group is expanded (kept per project). */
   allExpanded: boolean;
+  /** Chooser groups (kinds, plus "pinned" and "recent") listed collapsed (kept per project). */
+  collapsedGroups: string[];
   sessions: RunSession[];
   activeSession: string | null;
   /** Output version per session (re-render trigger for the console). */
@@ -225,6 +241,7 @@ export const useRun = create<RunState>(() => ({
   pinned: [],
   recent: [],
   allExpanded: false,
+  collapsedGroups: [],
   sessions: [],
   activeSession: null,
   versions: {},
@@ -248,6 +265,9 @@ export function runtime(sessionId: string): SessionRuntime | undefined {
 
 const SELECTED_KEY = "openidea.run.selected:";
 
+/** The configuration the IDE selected because none was chosen; null once one is. */
+let autoSelected: string | null = null;
+
 function readSelected(root: string): string | null {
   try {
     return localStorage.getItem(SELECTED_KEY + root);
@@ -265,8 +285,11 @@ function writeSelected(root: string, id: string | null) {
   }
 }
 
+let loadConfigsSeq = 0;
+
 export async function loadConfigs(): Promise<void> {
   if (useProject.getState().project?.trusted === false) return;
+  const seq = ++loadConfigsSeq;
   const root = useProject.getState().project?.root;
   if (!root) {
     useRun.setState({ configs: [], loaded: false, selectedId: null });
@@ -278,12 +301,12 @@ export async function loadConfigs(): Promise<void> {
   }
   try {
     const [saved] = await Promise.all([call(commands.runConfigs()), loadRunTemplates()]);
-    if (useProject.getState().project?.root !== root) return;
+    if (seq !== loadConfigsSeq || useProject.getState().project?.root !== root) return;
     // Temporary configs survive reloads (and restarts) until saved or evicted; a saved one wins.
     // They are kept without what settings derived: today's toolchains apply to them, as to the others.
     const kept = readTemporary(root).filter((t) => !saved.some((c) => c.id === t.id));
     const temps = kept.length ? await call(commands.runApplySettings(kept)).catch(() => kept) : kept;
-    if (useProject.getState().project?.root !== root) return;
+    if (seq !== loadConfigsSeq || useProject.getState().project?.root !== root) return;
     const configs = [...saved, ...temps];
     if (useProject.getState().project?.unity && !configs.some((config) => config.kind === UNITY_CONFIG_KIND)) {
       let id = "unity-editor";
@@ -301,25 +324,45 @@ export async function loadConfigs(): Promise<void> {
         debugAdapter: null,
       });
     }
-    const stored = useRun.getState().selectedId ?? readSelected(root);
-    const selectedId =
-      stored === CURRENT_FILE || configs.some((c) => c.id === stored)
-        ? stored
-        : (configs.find((config) => config.kind === UNITY_CONFIG_KIND)?.id ??
-          defaultSelection(saved)?.id ??
-          CURRENT_FILE);
+    const cmake = configs.some(isCMakeProjectConfig);
+    const available = cmake ? cmakeChooserConfigs(configs) : configs;
+    const companions = cmakeCompanionBuilds(configs);
+    // A selection the IDE made itself moves to an Android app the first Gradle sync found.
+    const { selectedId: current, configs: before } = useRun.getState();
+    const appAppeared =
+      current === autoSelected &&
+      configs.some((c) => c.kind === ANDROID_KIND) &&
+      !before.some((c) => c.kind === ANDROID_KIND);
+    const savedSelection = (appAppeared ? null : current) ?? readSelected(root);
+    const stored = savedSelection === null ? null : (companions.get(savedSelection) ?? savedSelection);
+    const history = (key: string) => {
+      const ids = readIds(key, root);
+      return companions.size ? [...new Set(ids.map((id) => companions.get(id) ?? id))] : ids;
+    };
+    const defaults = cmake ? cmakeChooserConfigs(saved) : saved;
+    const keep = stored === CURRENT_FILE || available.some((c) => c.id === stored);
+    const selectedId = keep
+      ? stored
+      : (configs.find((config) => config.kind === UNITY_CONFIG_KIND)?.id ??
+        defaultSelection(defaults)?.id ??
+        CURRENT_FILE);
+    // Still the IDE's pick while it stays selected.
+    if (!keep) autoSelected = selectedId;
+    else if (stored !== autoSelected) autoSelected = null;
     useRun.setState({
       configs,
       temporary: temps.map((t) => t.id),
-      pinned: readIds(PINNED_KEY, root),
-      recent: readIds(RECENT_KEY, root),
-      allExpanded: readAllExpanded(root),
+      pinned: history(PINNED_KEY),
+      recent: history(RECENT_KEY),
+      allExpanded: readAllExpanded(root, cmake),
+      collapsedGroups: readIds(COLLAPSED_GROUPS_KEY, root),
       loaded: true,
       loadError: null,
       selectedId,
     });
     if (isRemoteWindow()) void reattachRemoteRuns(root, configs);
   } catch (e) {
+    if (seq !== loadConfigsSeq) return;
     useRun.setState({ loaded: true, loadError: e instanceof Error ? e.message : String(e) });
   }
 }
@@ -385,8 +428,10 @@ async function reattachRemoteRuns(root: string, knownConfigs: readonly RunConfig
 export function defaultSelection(configs: readonly RunConfig[]): RunConfig | undefined {
   const score = (c: RunConfig) => {
     if (c.isTest) return 1;
+    if (isCMakeTargetBuild(c)) return 0;
+    if (c.kind === "cmake-application" && isCMakeProjectConfig(c)) return 3;
     // A root Xcode scheme has no cwd; one in a subfolder runs there.
-    if (c.kind === "spring-boot" || (c.kind === "xcode" && !c.cwd)) return 4;
+    if (c.kind === "spring-boot" || c.kind === ANDROID_KIND || (c.kind === "xcode" && !c.cwd)) return 4;
     const s = `${c.id} ${c.name}`.toLowerCase();
     if (/bootrun|spring-boot:run|:run\b|run:|\bdev\b|\bstart\b|\bserve\b|runserver/.test(s)) return 3;
     if (/build|package|lint|check|format|clean/.test(s)) return 0;
@@ -404,13 +449,15 @@ export function selectConfig(id: string | null) {
 const PINNED_KEY = "openidea.run.pinned:";
 const RECENT_KEY = "openidea.run.recent:";
 const ALL_EXPANDED_KEY = "openidea.run.allExpanded:";
+const COLLAPSED_GROUPS_KEY = "openidea.run.collapsedGroups:";
 export const MAX_RECENT = 5;
 
-function readAllExpanded(root: string): boolean {
+function readAllExpanded(root: string, defaultExpanded: boolean): boolean {
   try {
-    return localStorage.getItem(ALL_EXPANDED_KEY + root) === "1";
+    const value = localStorage.getItem(ALL_EXPANDED_KEY + root);
+    return value === null ? defaultExpanded : value === "1";
   } catch {
-    return false;
+    return defaultExpanded;
   }
 }
 
@@ -421,11 +468,22 @@ export function toggleAllConfigurations() {
   const root = useProject.getState().project?.root;
   if (!root) return;
   try {
-    if (allExpanded) localStorage.setItem(ALL_EXPANDED_KEY + root, "1");
-    else localStorage.removeItem(ALL_EXPANDED_KEY + root);
+    const key = ALL_EXPANDED_KEY + root;
+    if (!allExpanded && !useRun.getState().configs.some(isCMakeProjectConfig)) localStorage.removeItem(key);
+    else localStorage.setItem(key, allExpanded ? "1" : "0");
   } catch {
     /* storage unavailable */
   }
+}
+
+/** Folds or unfolds one of the chooser's labelled groups ("npm", "Pinned", …). Kept per project. */
+export function toggleGroupCollapsed(group: string) {
+  const { collapsedGroups } = useRun.getState();
+  const next = collapsedGroups.includes(group)
+    ? collapsedGroups.filter((g) => g !== group)
+    : [...collapsedGroups, group];
+  useRun.setState({ collapsedGroups: next });
+  writeIds(COLLAPSED_GROUPS_KEY, next);
 }
 
 function readIds(key: string, root: string): string[] {
@@ -549,15 +607,47 @@ function sameApplication(a: RunConfig, b: RunConfig): boolean {
   return main !== null && main === parseJavaArgs(b.args).mainClass && (a.module ?? a.cwd) === (b.module ?? b.cwd);
 }
 
+/** Split Maven's attached and separate profile options from the other arguments. */
+function splitMavenProfiles(args: readonly string[]): { other: string[]; profiles: string[] } {
+  const other: string[] = [];
+  const profiles: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!;
+    if (arg === "--") {
+      other.push(...args.slice(i));
+      break;
+    }
+    if (arg === "-P" || arg === "--activate-profiles") {
+      profiles.push(arg);
+      if (i + 1 < args.length && args[i + 1] !== "--") profiles.push(args[++i]!);
+    } else if (arg.startsWith("-P") || arg.startsWith("--activate-profiles=")) {
+      profiles.push(arg);
+    } else {
+      other.push(arg);
+    }
+  }
+  return { other, profiles };
+}
+
+function withGoalProfiles(saved: RunConfig, goal: RunConfig): RunConfig {
+  const { other: args, profiles: previous } = splitMavenProfiles(saved.args);
+  const { profiles } = splitMavenProfiles(goal.args);
+  if (!previous.length && !profiles.length) return saved;
+  const end = args.indexOf("--");
+  args.splice(end < 0 ? args.length : end, 0, ...profiles);
+  return { ...saved, args };
+}
+
 /**
- * IDEA's `isConfigurationFromContext` for a Maven / Gradle goal: the same command line run by the
- * same build tool in the same build directory, whatever the configuration is named (#4436). The
- * existing configuration is run as is, so reuse must not drop option flags.
+ * IDEA's `isConfigurationFromContext` for a Maven / Gradle goal: same tool, directory and
+ * arguments. Maven tool-window goals supply their own profiles, so those don't affect reuse.
  */
-function sameBuildGoal(a: RunConfig, b: RunConfig): boolean {
+function sameBuildGoal(a: RunConfig, b: RunConfig, mavenGoal: boolean): boolean {
   if ((a.kind !== "maven" && a.kind !== "gradle") || a.kind !== b.kind) return false;
   if (a.command !== b.command || (a.cwd ?? "") !== (b.cwd ?? "")) return false;
-  return a.args.length > 0 && a.args.length === b.args.length && a.args.every((arg, i) => arg === b.args[i]);
+  const aArgs = mavenGoal ? splitMavenProfiles(a.args).other : a.args;
+  const bArgs = mavenGoal ? splitMavenProfiles(b.args).other : b.args;
+  return aArgs.length > 0 && aArgs.length === bArgs.length && aArgs.every((arg, i) => arg === bArgs[i]);
 }
 
 /**
@@ -567,17 +657,18 @@ function sameBuildGoal(a: RunConfig, b: RunConfig): boolean {
  * of false (a Maven / Gradle tool-window goal run, like IDEA) adopts the temporary
  * configuration without changing which configuration is selected.
  */
-export function adoptTemporary(config: RunConfig, select = true): RunConfig {
+export function adoptTemporary(config: RunConfig, select = true, mavenGoal = false): RunConfig {
+  mavenGoal = mavenGoal && config.kind === "maven";
   const state = useRun.getState();
   // IDEA's `findExistingConfiguration`: a configuration the user keeps for this context wins.
   const existing =
     state.configs.find((c) => c.id === config.id) ??
     state.configs.find(
-      (c) => !state.temporary.includes(c.id) && (sameApplication(c, config) || sameBuildGoal(c, config)),
+      (c) => !state.temporary.includes(c.id) && (sameApplication(c, config) || sameBuildGoal(c, config, mavenGoal)),
     );
   if (existing && !state.temporary.includes(config.id)) {
     if (select) selectConfig(existing.id);
-    return existing;
+    return mavenGoal && existing.kind === "maven" ? withGoalProfiles(existing, config) : existing;
   }
   // Two configurations with one name can't be saved (IDEA's `suggestUniqueName`): goals that differ
   // only in options (`clean install` / `clean install -U`) are named alike.
@@ -988,6 +1079,10 @@ interface StartRunOptions {
   check?: { signal: AbortSignal; own: (sessionId: string) => void };
   /** The debugger of this run has started already and waits for the program: not another instance of it. */
   debuggerWaiting?: boolean;
+  /** Gets the chosen device ready for `launch` too, which otherwise names its device itself. */
+  prepareDevice?: boolean;
+  /** A helper run (before launch build): not on the device chosen in the title bar. */
+  noDevice?: boolean;
 }
 
 /** Starts `config`, reusing the tab of a finished (or the given) session (see `reusableTab`). */
@@ -1016,7 +1111,8 @@ async function startRunIn(
 ): Promise<RunSession | null> {
   const check = options.check;
   check?.signal.throwIfAborted();
-  config = withRunTarget(config);
+  config = onFlutterDevice(withMavenRunnerToggles(withRunTarget(config)));
+  if (!options.launch && followsVariant(config)) config = await withChosenVariant(config);
   try {
     config = await withExpandedCwd(config);
   } catch (e) {
@@ -1025,7 +1121,12 @@ async function startRunIn(
   }
   check?.signal.throwIfAborted();
   if (!options.launch && isCMakeBuild(config)) {
-    await buildCMake(config.id, options.show !== false);
+    const root = useProject.getState().project?.root;
+    const error = await buildCMake(config.id, options.show !== false, config.name);
+    if (!error && isCMakeTargetBuild(config) && useProject.getState().project?.root === root) {
+      const { configs } = useRun.getState();
+      markRecent(cmakeCompanionBuilds(configs).get(config.id) ?? config.id);
+    }
     return null;
   }
   if (config.kind === "compound") {
@@ -1059,8 +1160,8 @@ async function startRunIn(
   // runs asks before stopping its running instances; rerunning a tab restarts it without asking.
   const others = config.allowParallel
     ? []
-    : state.sessions.filter((s) => s.config.id === config.id && busy(s) && s.id !== session?.id);
-  const debugging = config.allowParallel || options.debuggerWaiting ? [] : liveDebugSessions(config.id);
+    : state.sessions.filter((s) => sameRunInstance(s.config, config) && busy(s) && s.id !== session?.id);
+  const debugging = config.allowParallel || options.debuggerWaiting ? [] : liveDebugSessions(config.id, config);
   if (others.length || debugging.length) {
     if (check || options.unattended) return null;
     const instances = others.length + debugging.length + (session && busy(session) ? 1 : 0);
@@ -1094,8 +1195,8 @@ async function startRunIn(
   if (
     check &&
     !config.allowParallel &&
-    (useRun.getState().sessions.some((s) => s.config.id === config.id && isLive(s)) ||
-      liveDebugSessions(config.id).length)
+    (useRun.getState().sessions.some((s) => sameRunInstance(s.config, config) && isLive(s)) ||
+      liveDebugSessions(config.id, config).length)
   )
     return null;
   const startedAt = Date.now();
@@ -1252,6 +1353,32 @@ async function startRunIn(
       if (!check && launch.kind === "tomcat") useRun.setState({ activeSession: sessionId });
       if (runtimes.get(sessionId)?.generation !== generation) return getSession(sessionId) ?? null;
     }
+    // On the device chosen in the title bar: after `prepareLaunch`, which rebuilds the arguments.
+    const ownDevice = options.noDevice || (options.launch && !options.prepareDevice);
+    const device = ownDevice ? undefined : chosenDevice(launch);
+    if (device) {
+      enqueue(sessionId, { kind: "system", text: tx`Preparing ${device.device.name}…\n` });
+      flush(sessionId);
+      // Stop while an emulator boots gives up the wait (`stopSession` aborts a starting run's request).
+      const request = { id: nextRequestId(), controller: new AbortController() };
+      rt.resolveRequest = request;
+      const replaced = () => request.controller.signal.aborted || runtimes.get(sessionId)?.generation !== generation;
+      try {
+        launch = await onDevice(launch, "run", request.controller.signal);
+      } catch (e) {
+        // A stopped or rerun session's wait: its error belongs to no session that is still running.
+        if (replaced()) return getSession(sessionId) ?? null;
+        throw e;
+      } finally {
+        if (rt.resolveRequest === request) delete rt.resolveRequest;
+      }
+      if (replaced()) return getSession(sessionId) ?? null;
+    }
+    // Raw output, so the dashboard is found in terminal runs (dotnet watch) too.
+    if (launch.params?.aspireHost) {
+      const watch = watchAspireDashboard(`aspire:${sessionId}`, config.name);
+      rt.outputListeners.add((_, text) => watch(text));
+    }
     const machine = isFlutterMachineRun(launch);
     if (machine) rt.stdout = flutterMachineOutput(sessionId, config);
     // Debug launches read the agent's output lines, `flutter run --machine` speaks JSON: never through a terminal.
@@ -1309,6 +1436,7 @@ async function startRunIn(
     const exited = pendingExits.get(info.id);
     // "Redirect input from": stdin is the file, the console takes no input.
     patchSession(sessionId, { runId: info.id, status: "running", stdinClosed: !!launch.stdinFile });
+    offerLogcat(started);
     if (exited !== undefined) {
       pendingExits.delete(info.id);
       finishSession(sessionId, exited);
@@ -1328,7 +1456,7 @@ async function startRunIn(
         group: "run",
         level: "error",
         title: `Error running '${remoteLabel(config)}'`,
-        ...buildToolRecovery(message),
+        ...(config.kind === ANDROID_KIND ? androidRecovery(message, config) : buildToolRecovery(message)),
       });
   }
   return getSession(sessionId) ?? null;
@@ -1411,6 +1539,7 @@ async function resolveJvmApplication(sessionId: string, config: RunConfig): Prom
 const pendingExits = new Map<RunId, number | null>();
 
 function finishSession(sessionId: string, code: number | null) {
+  expireAspireDashboard(`aspire:${sessionId}`);
   const rt = runtimes.get(sessionId);
   const session = getSession(sessionId);
   if (!session) return;
@@ -1511,17 +1640,53 @@ async function jvmReports(session: RunSession): Promise<TestCaseReport[]> {
  * what the test printed before it.
  */
 export function applyTestReports(tests: TestResults, reports: readonly TestCaseReport[]) {
-  const reported = reports.filter((r) => tests.hasResult([r.className, r.name]));
-  tests.apply(testReportEvents(reports).filter((e) => !("path" in e) || !tests.hasResult(e.path)));
-  for (const r of reported) {
+  if (reports.length === 0) return;
+  const key = (className: string, name: string) => JSON.stringify([className, name]);
+  const aliases = new Map<string, string[][]>();
+  const visit = (node: TestNode) => {
+    if (node.children.length) {
+      node.children.forEach(visit);
+    } else if (node.reportName && tests.hasResult(node.path)) {
+      const k = key(node.path[0]!, node.reportName);
+      const paths = aliases.get(k) ?? [];
+      paths.push(node.path);
+      aliases.set(k, paths);
+    }
+  };
+  tests.roots.forEach(visit);
+  const reportCounts = new Map<string, number>();
+  for (const r of reports) {
+    const k = key(r.className, r.name);
+    if (aliases.has(k)) reportCounts.set(k, (reportCounts.get(k) ?? 0) + 1);
+  }
+  const reported: { report: TestCaseReport; path: string[] }[] = [];
+  const additional: TestCaseReport[] = [];
+  for (const r of reports) {
+    const k = key(r.className, r.name);
+    const paths = aliases.get(k);
+    if (paths?.length) {
+      // Each live result consumes one XML case. An ambiguous display name cannot identify
+      // which method's output to enrich, but must not add extra test results either.
+      if (paths.length === 1 && reportCounts.get(k) === 1) reported.push({ report: r, path: paths[0]! });
+      paths.pop();
+      continue;
+    }
     const path = [r.className, r.name];
-    const printed = printedLines(r);
-    const shown = new Set(tests.node(path).output);
+    if (tests.hasResult(path)) reported.push({ report: r, path });
+    else additional.push(r);
+  }
+  tests.apply(testReportEvents(additional));
+  for (const { report, path } of reported) {
+    const printed = printedLines(report);
+    const node = tests.node(path);
+    // Printed output long enough to be cut is there already; the report would repeat it.
+    if (node.omittedLines) continue;
+    const shown = new Set(node.output);
     if (printed.length && !printed.every((l) => shown.has(l))) tests.prependOutput(path, printed);
   }
 }
 
-const printedLines = (r: TestCaseReport) => (r.stdout ? r.stdout.split("\n").slice(0, 200) : []);
+const printedLines = (r: TestCaseReport) => (r.stdout ? r.stdout.split("\n") : []);
 
 /** JUnit XML report cases → test tree events (`[class, method]`, printed and failure output, source line). */
 export function testReportEvents(reports: readonly TestCaseReport[]): TestEvent[] {
@@ -1533,7 +1698,7 @@ export function testReportEvents(reports: readonly TestCaseReport[]): TestEvent[
     for (const line of printedLines(r)) events.push({ type: "output", path, line });
     if (r.status !== "failed") continue;
     const text = [r.message, r.output].filter(Boolean).join("\n");
-    for (const line of text.split("\n").slice(0, 200)) events.push({ type: "output", path, line });
+    for (const line of text.split("\n")) events.push({ type: "output", path, line, failure: true });
     const outer = r.className.split("$")[0]!;
     const frame = new RegExp(
       `at (?:\\S*/)?(${outer.replace(/[.$]/g, "\\$&")}(?:\\$[\\w$]+)?)\\.[^()\\n]+\\(([\\w$-]+\\.(?:java|kt|groovy|scala)):(\\d+)\\)`,
@@ -1652,11 +1817,15 @@ export async function stopSession(sessionId: string): Promise<void> {
   // a second Stop meanwhile skips the grace period and kills it.
   patchSession(sessionId, { stopped: true, status: "stopping" });
   const runId = session.runId;
-  // Xcode Debug: lldb-dap holds the app, which loses the SIGTERM the run's Stop sends it, and
-  // simctl then waits for it forever. Ending the debug session ends the app through the debugger.
-  if (session.config.kind === "xcode")
-    for (const d of useDebugRunSessions.getState().serviceSessions)
-      if (d.processId === runId && d.status !== "terminated") void d.stop({ stopProcess: false });
+  // Xcode and .NET test debug runs attach to a child process: stopping the run also disconnects
+  // the linked debug session so a breakpoint-paused process can exit cleanly.
+  if (session.config.kind === "xcode" || session.config.kind === "dotnet-test") {
+    const disconnects = useDebugRunSessions
+      .getState()
+      .serviceSessions.filter((d) => d.processId === runId && d.status !== "terminated" && d.status !== "stopping")
+      .map((d) => d.stop({ stopProcess: false }));
+    if (disconnects.length) await Promise.allSettled(disconnects);
+  }
   const rt = runtimes.get(sessionId);
   if (rt) {
     if (rt.beforeStop && !rt.hookPending && !rt.stopSent) {
@@ -1689,10 +1858,13 @@ export async function stopSession(sessionId: string): Promise<void> {
 }
 
 /** The debugger's live sessions of the configuration `configId`. */
-export function liveDebugSessions(configId: string) {
+export function liveDebugSessions(configId: string, instance?: RunConfig) {
   return useDebugRunSessions
     .getState()
-    .serviceSessions.filter((d) => d.config.id === configId && d.status !== "terminated");
+    .serviceSessions.filter(
+      (d) =>
+        d.config.id === configId && d.status !== "terminated" && (!instance || sameRunInstance(d.config, instance)),
+    );
 }
 
 /**
@@ -1702,8 +1874,8 @@ export function liveDebugSessions(configId: string) {
  */
 export async function stopRunningInstances(config: RunConfig): Promise<boolean> {
   if (config.allowParallel) return true;
-  const runs = useRun.getState().sessions.filter((s) => s.config.id === config.id && isLive(s));
-  const debugging = liveDebugSessions(config.id);
+  const runs = useRun.getState().sessions.filter((s) => sameRunInstance(s.config, config) && isLive(s));
+  const debugging = liveDebugSessions(config.id, config);
   if (!runs.length && !debugging.length) return true;
   if (workflowSettings().run.confirmRerun && !(await confirmRerun(config.name, runs.length + debugging.length)))
     return false;
@@ -1767,13 +1939,13 @@ export function waitForExit(sessionIds: readonly string[], timeoutMs: number | n
   });
 }
 
-/**
- * What rerunning a session launches: its configuration as saved now (edited since, as IDEA), or
- * the one it ran with when that was deleted or never saved. A derived run (Rerun Failed Tests) keeps its tests.
+/** Rerun a Maven goal with the arguments its session launched with. A derived test run keeps its
+ * tests. Other runs use the saved configuration, or their original launch if it has been deleted.
  */
 export function rerunConfig(session: Pick<RunSession, "config" | "baseConfig">): RunConfig {
-  if (session.baseConfig) return session.config;
-  return useRun.getState().configs.find((c) => c.id === session.config.id) ?? session.config;
+  if (session.baseConfig || session.config.kind === "maven") return session.config;
+  const saved = useRun.getState().configs.find((c) => c.id === session.config.id);
+  return saved ? onFlutterDevice(saved, session.config) : session.config;
 }
 
 /** The session's original configuration, as saved now (see {@link rerunConfig}). */
@@ -2080,6 +2252,7 @@ export function resetRuns(stopBackend = true) {
     pinned: [],
     recent: [],
     allExpanded: false,
+    collapsedGroups: [],
     sessions: [],
     activeSession: null,
     versions: {},

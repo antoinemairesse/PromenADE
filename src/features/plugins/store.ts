@@ -15,6 +15,7 @@ import type {
 import { notifications } from "@/workbench/contributions";
 import { pluginsBackend, type PluginsBackend } from "./backend";
 import { editorContext } from "./editorContext";
+import type { GitActionContext } from "@/workbench/gitActions";
 import { iconThemeKey, selectedIconTheme, selectIconTheme } from "./iconThemes";
 import { translatorOf, usePluginCatalogs } from "./pluginText";
 
@@ -85,6 +86,8 @@ export interface ConsentRequest {
   capabilities: CapabilityInfo[];
   /** Unsigned package (from disk or a project folder). */
   unsigned: boolean;
+  /** Version of the installed copy this install replaces, if updating. */
+  replaces?: string | null;
   /** Replaces an installed copy signed with another key that didn't vouch for this one. */
   signerChanged?: boolean;
   warnings: string[];
@@ -196,6 +199,19 @@ export async function setPluginEnabled(id: string, enabled: boolean): Promise<bo
     pluginsBackend().setEnabled(id, enabled),
   );
   if (done && enabled) await adoptIconTheme(id);
+  return done;
+}
+
+export async function setPluginProjectEnabled(
+  id: string,
+  enabled: boolean | null,
+  onlyThisProject = false,
+): Promise<boolean> {
+  const verb = enabled === false ? "disable" : "enable";
+  const done = await withBusy(id, `Could not ${verb} ${nameOf(id)}`, () =>
+    pluginsBackend().setProjectEnabled(id, enabled, onlyThisProject),
+  );
+  if (done && (onlyThisProject || enabled !== false)) await adoptIconTheme(id);
   return done;
 }
 
@@ -437,6 +453,7 @@ export async function installFromDisk(
           kind: "install",
           capabilities: preview.capabilities,
           unsigned: preview.unsigned,
+          replaces: preview.replaces,
           signerChanged: preview.signerChanged,
           warnings: preview.warnings,
         })
@@ -457,6 +474,9 @@ export async function installFromDisk(
     notifications().notify({ group: "plugins", level: "error", title: "Could not install plugin", body: errorText(e) });
     return null;
   } finally {
+    await backend.releasePackagePreview(dir).catch((error: unknown) => {
+      console.warn("Could not release plugin package preview", error);
+    });
     usePlugins.setState({ installing: false });
     await refreshPlugins();
     if (installed) announcePluginsChanged();
@@ -488,9 +508,11 @@ export async function runPluginCommand(
   commandId: string,
   arg: string | null = null,
   paths: string[] = [],
+  gitAction?: GitActionContext,
 ) {
   const title = commandTitle(pluginId, commandId);
   try {
+    if (gitAction) return await pluginsBackend().runGitCommand(pluginId, commandId, gitAction, editorContext());
     return await pluginsBackend().runCommand(pluginId, commandId, arg, editorContext(), paths);
   } catch (e) {
     await refreshPlugins();

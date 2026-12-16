@@ -17,7 +17,7 @@ import {
 import type { EditorDocContext } from "@/editor/api";
 import { tx } from "@/platform/i18n";
 import { addDraft, deleteDraft, editDraft, moveDrafts, updateDraft, useDrafts } from "./drafts";
-import type { Draft } from "./model";
+import { MAX_CODE_LINES, type Draft } from "./model";
 
 /** The lines a comment on `state`'s selection is about: the selected ones, else the caret's. */
 export function selectedLines(state: EditorState): { from: number; to: number; code: string } {
@@ -26,7 +26,13 @@ export function selectedLines(state: EditorState): { from: number; to: number; c
   const end = sel.to > sel.from && state.doc.lineAt(sel.to).from === sel.to ? sel.to - 1 : sel.to;
   const first = state.doc.lineAt(sel.from);
   const last = state.doc.lineAt(end);
-  return { from: first.number, to: last.number, code: state.sliceDoc(first.from, last.to) };
+  // A draft keeps only what its message will show: a comment on a whole large file would
+  // otherwise save that file to storage at each change of the drafts.
+  const shownEnd =
+    last.number - first.number >= MAX_CODE_LINES ? state.doc.line(first.number + MAX_CODE_LINES - 1).to : last.to;
+  const code = state.sliceDoc(first.from, shownEnd);
+  const more = last.number - first.number + 1 - MAX_CODE_LINES;
+  return { from: first.number, to: last.number, code: more > 0 ? `${code}\n… (${more} more lines)` : code };
 }
 
 const linesLabel = (from: number, to: number) => (from === to ? tx`Line ${from}` : tx`Lines ${from}–${to}`);

@@ -1,3 +1,4 @@
+import { executeAction } from "@/platform/actions";
 import { writeClipboardText } from "@/platform/clipboard";
 import {
   useEffect,
@@ -28,7 +29,7 @@ import { promptInput } from "@/workbench/inputDialogs";
 import { confirm, showError } from "@/workbench/messages";
 import { describeError } from "@/platform/errorLog";
 import { projectWindowOverride, type ModifierKeys } from "@/workbench/projectWindow";
-import { ProjectAvatar } from "@/workbench/ProjectBadge";
+import { ProjectAvatar, RemoteKindTag, RemoteProjectCorner } from "@/workbench/ProjectBadge";
 import { hasCustomProjectIcon, setProjectIcon } from "@/workbench/projectIcon";
 import { openProjectColorPicker } from "@/workbench/TabColorPicker";
 import { open as openDialog } from "@/platform/dialog";
@@ -78,20 +79,17 @@ export function ProjectBadge({
   missing?: boolean;
 }) {
   useSyncExternalStore(subscribeTabColors, tabColorsVersion);
-  const remote = Boolean(parseRemoteLocation(path));
+  const remote = parseRemoteLocation(path);
   return (
     <span
       className={clsx(styles.tile, remote && styles.tileRemote, missing && styles.tileMissing, className)}
       style={tabColorVars(name, tabColorOverride(path))}
       data-remote-badge={remote ? "" : undefined}
+      data-remote-kind={remote?.target.kind}
       aria-hidden
     >
       <ProjectAvatar name={name} root={path} />
-      {remote && (
-        <i className={styles.remoteCorner} aria-hidden="true">
-          <Icon name="remote" size={8} />
-        </i>
-      )}
+      {remote && <RemoteProjectCorner kind={remote.target.kind} className={styles.remoteCorner} />}
     </span>
   );
 }
@@ -162,9 +160,33 @@ function moveToGroupMenu(project: RecentProject): MenuItem {
   return { label: "Move to Group", icon: "folder", submenu };
 }
 
+/** Open All Projects in Group: each project whose folder still exists, in its own window. */
+async function openAllInGroup(group: RecentProjectGroup) {
+  const missing = new Set(
+    useRecent
+      .getState()
+      .projects.filter((p) => p.missing)
+      .map((p) => p.path),
+  );
+  for (const path of group.paths.filter((p) => !missing.has(p))) {
+    // oxlint-disable-next-line no-await-in-loop -- windows open one after another, in the group's order
+    await executeAction("file.openInNewWindow", path);
+  }
+}
+
 /** A project group's actions. */
 export function groupMenu(group: RecentProjectGroup): MenuItem[] {
   return [
+    ...(group.paths.length
+      ? ([
+          {
+            label: "Open All Projects in Group",
+            icon: "folder-open",
+            run: () => void openAllInGroup(group),
+          },
+          { kind: "separator" },
+        ] satisfies MenuItem[])
+      : []),
     {
       label: "Rename Group…",
       icon: "edit",
@@ -273,6 +295,7 @@ function RecentRow({
             indices={m.nameMatch}
             tone={active ? "accent" : "strong"}
           />
+          {m.remote && <RemoteKindTag kind={m.remote.kind} label={m.remote.kindLabel} />}
           {m.project.branch && (
             <span className={styles.branch}>
               <Icon name="branch" size={11} />

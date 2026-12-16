@@ -4,7 +4,8 @@
  */
 import { executeAction } from "@/platform/actions";
 import { useProject } from "@/platform/project";
-import { isRemoteWindow } from "@/platform/remote";
+import { hasMachineRoute } from "@/platform/tauriCore";
+import { commandSession, hostSupports } from "@/platform/hostCommands";
 import { Channel } from "@tauri-apps/api/core";
 import { create } from "zustand";
 import {
@@ -30,6 +31,7 @@ import {
   type DbTableDetails,
   type DbTableInfo,
   type DbTableKind,
+  type DbTableSize,
   type DbVisibilityChange,
   type DbTableGrant,
   type RequestId,
@@ -62,7 +64,7 @@ import {
   targetOf,
 } from "./model";
 import { nodeTarget, tableFolder, type DbNode } from "./nodes";
-import { SQL_LANGUAGE } from "./sqlLanguage";
+import { MANAGED_CONSOLE_PATH, SQL_LANGUAGE } from "./sqlLanguage";
 import { TABLE_KIND, type TableRef } from "./tableInput";
 import type { DiagramData } from "./erDiagram";
 import type { ExportData, ExportFormat } from "./export";
@@ -70,7 +72,7 @@ import type { DbObjectRef } from "./objects";
 import type { SqlCatalog } from "./sql/complete";
 import { nameMatcher, sqlDriverOf } from "./sql/dialect";
 import { formatted } from "./sql/format";
-import { lex } from "./sql/lexer";
+import { lex, type Token } from "./sql/lexer";
 import { bindParams, findParams, unbindRange } from "./sql/params";
 import { unsafeStatement, type UnsafeStatement } from "./sql/unsafe";
 import { isReadOnlyQuery } from "./sql/readOnly";
@@ -166,8 +168,8 @@ export type DialogState =
   /** New › Database of data source `id`; New › Schema in target `id`. */
   | { kind: "createDatabase"; id: string }
   | { kind: "createSchema"; id: string }
-  /** Drop on database `database` of data source `id`. */
-  | { kind: "dropDatabase"; id: string; database: string }
+  /** Drop the selected databases of one data source. */
+  | { kind: "dropDatabase"; id: string; databases: string[] }
   /** Modify Table (`table` null: New › Table); `focusColumn` selects a column, `addColumn` starts a new one. */
   | { kind: "modifyTable"; id: string; schema: string; table: string | null; focusColumn?: string; addColumn?: boolean }
   /** Quick Documentation of a tree node, shown at `anchor` (client coordinates). */
@@ -179,6 +181,7 @@ export type DialogState =
   | { kind: "params"; names: string[]; resolve: (values: Record<string, string> | null) => void }
   /** Export Data of a result or table page; `source` names it (`main.customers`). */
   | { kind: "export"; data: ExportData; source: string; format?: ExportFormat }
+  | { kind: "ddlPreview"; text: string }
   /** Browse Query History of target `id`; Paste goes to console `path`. */
   | { kind: "history"; id: string; path: string | null }
   /** Import Data from File into a table. */
@@ -232,6 +235,7 @@ interface DatabaseState {
   schemas: Record<string, Loaded<string[]>>;
   /** `${id}\u0000${schema}` → tables. */
   tables: Record<string, Loaded<DbTableInfo[]>>;
+  tableSizes: Record<string, Loaded<ReadonlyMap<string, DbTableSize>>>;
   /** `${id}\u0000${schema}\u0000${table}` → columns / indexes. */
   details: Record<string, Loaded<DbTableDetails>>;
   /** `${id}\u0000${schema}\u0000${table}` (+catalog) → DDL text, prefetched so Go to DDL opens at once. */
@@ -250,6 +254,7 @@ interface DatabaseState {
   consoleSchemas: Record<string, string>;
   separateProceduresAndFunctions: boolean;
   showTableComments: boolean;
+  showTableSizes: boolean;
   completion: Record<string, DbCompletion>;
   results: ResultTab[];
   /** Results shown in the editor under their statements (In-Editor Results), oldest first. */
@@ -306,7 +311,7 @@ function readConsoleSchemas(): Record<string, string> {
 }
 
 function consoleTargetFromPath(path: string, sources: readonly DataSource[]): string | null {
-  const folder = /(?:^|[\\/])consoles[\\/]db[\\/]([^\\/]+)[\\/]console(?:_\d+)?\.sql$/i.exec(path)?.[1];
+  const folder = MANAGED_CONSOLE_PATH.exec(path)?.[1];
   if (!folder) return null;
   const source = sources.find((candidate) => {
     const id = candidate.id ?? "";
@@ -317,16 +322,20 @@ function consoleTargetFromPath(path: string, sources: readonly DataSource[]): st
   return database ? `${source.id}:${database}` : source.id;
 }
 
-function readViewOptions(): Pick<DatabaseState, "separateProceduresAndFunctions" | "showTableComments"> {
+function readViewOptions(): Pick<
+  DatabaseState,
+  "separateProceduresAndFunctions" | "showTableComments" | "showTableSizes"
+> {
   try {
     const raw = localStorage.getItem(VIEW_OPTIONS_KEY);
     const value = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
     return {
       separateProceduresAndFunctions: value.separateProceduresAndFunctions === true,
       showTableComments: value.showTableComments !== false,
+      showTableSizes: value.showTableSizes === true,
     };
   } catch {
-    return { separateProceduresAndFunctions: false, showTableComments: true };
+    return { separateProceduresAndFunctions: false, showTableComments: true, showTableSizes: false };
   }
 }
 
@@ -343,6 +352,7 @@ export const useDatabase = create<DatabaseState>(() => ({
   catalogs: {},
   schemas: {},
   tables: {},
+  tableSizes: {},
   details: {},
   ddl: {},
   objects: {},
@@ -411,10 +421,18 @@ export function toggleShowTableComments() {
   saveViewOptions();
 }
 
+export function toggleShowTableSizes() {
+  useDatabase.setState((state) => ({ showTableSizes: !state.showTableSizes }));
+  saveViewOptions();
+}
+
 function saveViewOptions() {
-  const { separateProceduresAndFunctions, showTableComments } = useDatabase.getState();
+  const { separateProceduresAndFunctions, showTableComments, showTableSizes } = useDatabase.getState();
   try {
-    localStorage.setItem(VIEW_OPTIONS_KEY, JSON.stringify({ separateProceduresAndFunctions, showTableComments }));
+    localStorage.setItem(
+      VIEW_OPTIONS_KEY,
+      JSON.stringify({ separateProceduresAndFunctions, showTableComments, showTableSizes }),
+    );
   } catch {
     // Per-viewer convenience only.
   }
@@ -496,10 +514,14 @@ function sourceMetadataKey(source: DataSource | undefined): string | undefined {
   return JSON.stringify([connection, metadata]);
 }
 
-function jdbcSchemaRuleKey(source: DataSource): string | undefined {
+function completionScopeKey(source: DataSource): string | undefined {
+  if (source.driver !== "jdbc" && source.driver !== "mysql") return undefined;
   const rules = source.introspection;
-  if (rules?.allSchemas !== false) return undefined;
-  return JSON.stringify([...new Set(rules.schemas?.map((pattern) => pattern.trim()).filter(Boolean))].sort());
+  const patterns = (names?: string[]) => [...new Set(names?.map((name) => name.trim()).filter(Boolean))].sort();
+  return JSON.stringify([
+    rules?.allSchemas === false ? patterns(rules.schemas) : null,
+    source.driver === "mysql" && rules?.allDatabases === false ? patterns(rules.databases) : null,
+  ]);
 }
 
 export async function loadSources(): Promise<void> {
@@ -517,12 +539,12 @@ export async function loadSources(): Promise<void> {
       const next = sources.find((s) => s.id === old.id);
       const id = old.id ?? "";
       if (sourceMetadataKey(old) !== sourceMetadataKey(next)) forget(id);
-      else if (old.driver === "jdbc" && next && jdbcSchemaRuleKey(old) !== jdbcSchemaRuleKey(next)) {
+      else if (next && completionScopeKey(old) !== completionScopeKey(next)) {
         staleCompletionSources.add(id);
       }
     }
     if (staleCompletionSources.size) {
-      // JDBC completion uses the source's schema rules. Raw names and live sessions do not.
+      // JDBC and MySQL completion use the source's schema rules. Raw names and live sessions do not.
       for (const target of completionLoads.keys()) {
         if (staleCompletionSources.has(splitTarget(target).id)) completionLoads.delete(target);
       }
@@ -556,7 +578,7 @@ export async function loadSourceFolders(): Promise<void> {
   if (!useProject.getState().project) return;
   const current = projectRequest();
   try {
-    const folders = await call(commands.dbSourceFolders());
+    const folders = hostSupports("db_source_folders") ? await call(commands.dbSourceFolders()) : [];
     if (current()) useDatabase.setState({ folders, foldersLoaded: true });
   } catch (e) {
     if (!current()) return;
@@ -696,6 +718,7 @@ function forget(id: string) {
       schemas: dropKeys(s.schemas),
       completion: dropKeys(s.completion),
       tables: dropKeys(s.tables),
+      tableSizes: dropKeys(s.tableSizes),
       details: dropKeys(s.details),
       ddl: dropKeys(s.ddl),
       objects: dropKeys(s.objects),
@@ -741,6 +764,8 @@ export async function saveSource(
 }
 
 export async function saveSourceVisibility(id: string, available: string[], change: DbVisibilityChange): Promise<void> {
+  if (!hostSupports("db_save_source_visibility"))
+    throw new Error(tx("Update the remote OpenIDEA server to edit visibility from the tree."));
   const current = projectRequest();
   try {
     await call(commands.dbSaveSourceVisibility(id, available, change));
@@ -1023,14 +1048,14 @@ export function consoleDecorations(s: Pick<DatabaseState, "consoles" | "sources"
     if (!source) continue;
     const tint = colorVar(source.color);
     // db_console_path and db_consoles own this directory, including already saved consoles.
-    const match = /[\\/]consoles[\\/]db[\\/][^\\/]+[\\/](console(?:_\d+)?)\.sql$/i.exec(path);
+    const match = MANAGED_CONSOLE_PATH.exec(path);
     if (match) {
       const folder = path.replace(/[\\/]console(?:_\d+)?\.sql$/i, "");
       const root = folder.replace(/[\\/][^\\/]+$/, "");
       const name = source.name || id;
       const label = database ? `${name}: ${database}` : name;
       const icon = sourceIcon(source);
-      out.set(path, { tint, tabTitle: `${match[1]} [${label}]`, tabIcon: icon });
+      out.set(path, { tint, tabTitle: `${match[2]} [${label}]`, tabIcon: icon });
       out.set(folder, { label, icon });
       roots.add(root);
     } else if (tint) out.set(path, { tint });
@@ -1064,6 +1089,28 @@ export function listsTreeDatabases(source: DataSource | undefined): boolean {
 /** New › Database and Drop on database nodes: PostgreSQL and SQL Server data sources that show their databases. */
 export function createsDatabases(source: DataSource | undefined): boolean {
   return listsDatabases(source) && source?.driver !== "snowflake";
+}
+
+/** Drop never narrows a database selection to a subset or crosses data sources. */
+export function databaseDropTarget(nodes: readonly DbNode[]) {
+  const first = nodes[0];
+  if (first?.kind !== "database") return null;
+  const id = splitTarget(first.id).id;
+  const source = sourceById(id);
+  if (!createsDatabases(source) || source?.readOnly) return null;
+  const names = new Set<string>();
+  for (const node of nodes) {
+    if (
+      node.kind !== "database" ||
+      !node.name ||
+      node.current ||
+      node.catalog !== undefined ||
+      node.id !== `${id}:${node.name}`
+    )
+      return null;
+    names.add(node.name);
+  }
+  return { kind: "dropDatabase" as const, id, databases: [...names] };
 }
 
 /** The target New › Schema creates a schema in: a database node, or a data source that shows schemas directly. */
@@ -1135,7 +1182,7 @@ export async function refresh(id: string, levels = loadedLevels(id)): Promise<vo
   await Promise.all(details.filter((d) => valid(d[0]) && exists(...d)).map((d) => loadDetails(...d)));
 }
 
-function metadataRequest(id: string, cache: "databases" | "schemas" | "tables" | "details", key = id) {
+function metadataRequest(id: string, cache: "databases" | "schemas" | "tables" | "details" | "tableSizes", key = id) {
   const current = databaseRequest(id);
   const loading = { status: "loading" as const };
   useDatabase.setState((s) => ({ ...s, [cache]: { ...s[cache], [key]: loading } }));
@@ -1198,6 +1245,25 @@ export async function loadTables(id: string, schema: string, catalog?: string): 
   } catch (e) {
     if (!current()) return;
     useDatabase.setState((s) => ({ tables: { ...s.tables, [key]: { status: "error", message: message(e) } } }));
+  }
+}
+
+export async function loadTableSizes(id: string, schema: string): Promise<void> {
+  const state = useDatabase.getState();
+  const key = tablesKey(id, schema);
+  const driver = sourceById(id)?.driver;
+  if (state.tableSizes[key] || !state.connected.has(id) || (driver !== "postgres" && driver !== "mysql")) return;
+  const current = metadataRequest(id, "tableSizes", key);
+  try {
+    const sizes = await call(commands.dbTableSizes(id, schema));
+    if (!current()) return;
+    const value = new Map(sizes.map((size) => [size.name, size]));
+    useDatabase.setState((s) => ({ tableSizes: { ...s.tableSizes, [key]: { status: "ok", value } } }));
+  } catch (error) {
+    if (!current()) return;
+    useDatabase.setState((s) => ({
+      tableSizes: { ...s.tableSizes, [key]: { status: "error", message: message(error) } },
+    }));
   }
 }
 
@@ -1865,7 +1931,8 @@ async function run(
       outcomes.forEach((outcome, index) => progress?.emit({ type: "completed", index, outcome }));
       return outcomes;
     };
-    if (!progress || statements.length === 1) return execute();
+    const session = commandSession();
+    if (!progress || statements.length === 1 || !hostSupports("db_execute_stream")) return execute();
     const outcomes: DbStatementOutcome[] = [];
     let received = false;
     let runningStatement = false;
@@ -1911,7 +1978,8 @@ async function run(
       if (
         !received &&
         progress.current() &&
-        isRemoteWindow() &&
+        session &&
+        commandSession() === session &&
         error instanceof IpcError &&
         error.kind === "protocol" &&
         error.message === "command db_execute_stream is not available remotely"
@@ -1966,6 +2034,21 @@ export async function runSql(id: string, texts: string[], schema?: string, path?
 }
 
 /**
+ * Runs `texts` on target `id` and counts them: how many statements ran and how
+ * many failed. Like `runSql`, every statement and its outcome reaches the Output console.
+ */
+export async function runStatements(id: string, texts: string[]): Promise<{ ran: number; failed: number }> {
+  const statements = texts.map((t) => {
+    const text = t.trim().replace(/;$/, "");
+    return { from: 0, to: text.length, text };
+  });
+  const outcomes = await run(id, statements, nextRequestId());
+  const failed = outcomes.filter((o) => o.error).length;
+  // Count what actually ran: a truncated outcome list must not overstate `ran`.
+  return { ran: outcomes.length - failed, failed };
+}
+
+/**
  * Creates a database on data source `id` with `sql` after disconnecting `template`, then refreshes
  * the data source, reloading what the tree had shown of `template` too.
  */
@@ -1984,17 +2067,26 @@ export async function createDatabase(id: string, template: string, sql: string):
   return true;
 }
 
-/** Drops `database` of data source `id` with `sql` after disconnecting it, then refreshes the data source. */
-export async function dropDatabase(id: string, database: string, sql: string): Promise<boolean> {
-  await disconnect(`${id}:${database}`);
-  try {
-    await withConnection(id, () => call(commands.dbDropDatabase(id, database, sql)));
-  } catch (e) {
-    notifications().notify({ level: "error", title: tx`Cannot drop database ${database}`, body: message(e) });
-    return false;
+/** Stop at the first failure; the dialog may offer the remaining targets again. */
+export async function dropDatabases(id: string, plan: readonly { database: string; sql: string }[]): Promise<number> {
+  const current = databaseRequest(id);
+  let dropped = 0;
+  for (const { database, sql } of plan) {
+    if (!current()) break;
+    try {
+      // oxlint-disable-next-line no-await-in-loop -- disconnect only the next confirmed target
+      await disconnect(`${id}:${database}`);
+      if (!current()) break;
+      // oxlint-disable-next-line no-await-in-loop -- earlier drops must succeed before continuing
+      await withConnection(id, () => call(commands.dbDropDatabase(id, database, sql)));
+      dropped++;
+    } catch (e) {
+      notifications().notify({ level: "error", title: tx`Cannot drop database ${database}`, body: message(e) });
+      break;
+    }
   }
-  void refresh(id);
-  return true;
+  if (dropped && current()) void refresh(id);
+  return dropped;
 }
 
 /** Renames `database` of data source `id` with `sql` after closing the sessions on it. */
@@ -2006,7 +2098,7 @@ export async function renameDatabase(id: string, database: string, sql: string):
 }
 
 /** Opens the query console of `id` with `text` appended and selected (SQL Scripts › …). */
-export async function openConsoleWith(id: string, text: string): Promise<void> {
+export async function openConsoleWith(id: string, text: string, schema?: string): Promise<void> {
   let path: string;
   try {
     path = await call(commands.dbConsolePath(id));
@@ -2014,7 +2106,7 @@ export async function openConsoleWith(id: string, text: string): Promise<void> {
     notifications().notify({ level: "error", title: "Cannot open the query console", body: message(e) });
     return;
   }
-  await openConsole(id);
+  await openConsole(id, schema);
   // The editor mounts after `openFile` resolves.
   for (let i = 0; i < 40; i++) {
     const view = editorsFor(path)[0]?.view;
@@ -2062,12 +2154,14 @@ export async function openDdl(id: string, schema: string, name: string, catalog?
     const cached = useDatabase.getState().ddl[key];
     const [text, console] = await Promise.all([
       cached !== undefined ? cached : withConnection(id, () => call(commands.dbDdl(id, schema, name))),
-      call(commands.dbConsolePath(id)),
+      hasMachineRoute() ? null : call(commands.dbConsolePath(id)),
     ]);
     if (cached === undefined) useDatabase.setState((s) => ({ ddl: { ...s.ddl, [key]: text } }));
+    const ddl = readableDdl(text, sourceById(id)?.driver);
+    if (console === null) return openDialog({ kind: "ddlPreview", text: ddl });
     const safe = (s: string) => s.replace(/[^\w.-]+/g, "_");
     const path = console.replace(/[^\\/]*$/, `${safe(schema)}.${safe(name)}.sql`);
-    await writeDdl(path, readableDdl(text, sourceById(id)?.driver));
+    await writeDdl(path, ddl);
     bindConsole(path, id);
     // Reload on the generated file needs the table it came from; the path cannot be parsed back
     // into one (`safe` above is lossy).
@@ -2465,8 +2559,9 @@ export async function openObjectDdl(id: string, schema: string, kind: DbObjectKi
   try {
     const [text, console] = await Promise.all([
       withConnection(id, () => call(commands.dbObjectDdl(id, schema, kind, name))),
-      call(commands.dbConsolePath(id)),
+      hasMachineRoute() ? null : call(commands.dbConsolePath(id)),
     ]);
+    if (console === null) return openDialog({ kind: "ddlPreview", text });
     const safe = (s: string) => s.replace(/[^\w.-]+/g, "_");
     const path = console.replace(/[^\\/]*$/, `${safe(schema)}.${safe(name)}.sql`);
     await call(commands.dbExportFile(path, text));
@@ -2589,22 +2684,59 @@ export async function loadResultPage(tabId: number, page: number, pageSize: numb
 }
 
 /** `SELECT COUNT(*)` over a query, for queries that can be a subquery. */
-function countQuery(text: string): string | null {
+function countQuery(text: string, driver: DbDriver): string | null {
   if (!/^\s*(\(|select\b|with\b|values\b|table\b)/i.test(text)) return null;
+  const query = text.trim();
+  const { lead, counted, tail } =
+    driver === "sqlServer" ? sqlServerCount(query) : { lead: "", counted: query, tail: "" };
   // `)` on its own line: a trailing line comment (`… from t -- note`) would swallow it.
-  return `select count(*) from (\n${text.trim()}\n) q`;
+  return `${lead}select count(*) from (\n${counted}\n) q${tail}`;
 }
+
+/**
+ * What of SQL Server `query` goes before and after the derived table that counts it, which can hold
+ * neither a leading WITH (CTEs start a statement) nor an OPTION clause (it ends one), nor an ORDER BY
+ * without TOP, OFFSET or FOR XML / JSON (error 1033); such an ORDER BY does not change the count.
+ */
+function sqlServerCount(query: string): { lead: string; counted: string; tail: string } {
+  const outer: Token[] = [];
+  let depth = 0;
+  for (const t of lex(query, "sqlServer").tokens) {
+    if (t.text === ")") depth = Math.max(0, depth - 1);
+    else if (depth === 0) outer.push(t);
+    if (t.text === "(") depth++;
+  }
+  const is = (t: Token | undefined, word: string) => t?.kind === "word" && t.upper === word;
+  const select = is(outer[0], "WITH") ? outer.findIndex((t) => is(t, "SELECT")) : -1;
+  const main = select > 0 ? outer.slice(select) : outer;
+  const from = select > 0 ? main[0]!.from : 0;
+  const option = main.find((t) => is(t, "OPTION"));
+  const order = main.findIndex((t, i) => is(t, "ORDER") && is(main[i + 1], "BY"));
+  const sorted = order < 0 ? [] : main.slice(order);
+  // Valid with TOP, OFFSET … FETCH or FOR XML / JSON, which take or lay out rows in that order.
+  const keepOrder =
+    main.some((t) => is(t, "TOP")) ||
+    sorted.some((t, i) => is(t, "OFFSET") || (is(t, "FOR") && ["XML", "JSON"].some((w) => is(sorted[i + 1], w))));
+  const end = order >= 0 && !keepOrder ? main[order]!.from : (option?.from ?? query.length);
+  return {
+    lead: query.slice(0, from),
+    counted: query.slice(from, end).trimEnd(),
+    tail: option ? ` ${query.slice(option.from)}` : "",
+  };
+}
+
+const resultDriver = (tab: ResultTab): DbDriver => sourceById(tab.sourceId)?.driver ?? "sqlite";
 
 /** Whether the rows of result tab `tab` can be counted. */
 export function countable(tab: ResultTab): boolean {
-  return pageable(tab) && countQuery(tab.outcome.statement.text) !== null;
+  return pageable(tab) && countQuery(tab.outcome.statement.text, resultDriver(tab)) !== null;
 }
 
 /** Counts the rows of result tab `tabId`'s whole query (the pager's "of 501+"). */
 export async function countResult(tabId: number): Promise<number | null> {
   const tab = findResult(tabId);
   if (!tab || tab.busy || !countable(tab)) return null;
-  const text = countQuery(tab.outcome.statement.text)!;
+  const text = countQuery(tab.outcome.statement.text, resultDriver(tab))!;
   patchResult(tabId, { busy: true });
   try {
     const [outcome] = await run(

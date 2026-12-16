@@ -11,11 +11,13 @@ import { JUNIT_RUNNER_MAIN } from "@/platform/javaLaunch";
 import { appendScriptArgs } from "../scriptArgs";
 import { djangoTestsOf } from "../djangoTypes";
 import { goTestParts, withoutGoSelection } from "../goArguments";
+import { instrumentationClass } from "../gradleModuleTests";
 import { withMavenTests } from "../mavenTests";
 import { frameworkFor } from "./index";
 import { cargoRerunArgs, cargoRunOf, isCargoDoctest } from "./cargoRerun";
 import { vitestProject } from "./js";
 import { runnerOf } from "./watch";
+import { jvmMethodName } from "./jvm";
 import { dotnetFilter } from "./dotnet";
 import { xcodeOnlyTesting } from "./xcode";
 import { pytestNodeId } from "./pytest";
@@ -167,7 +169,7 @@ function goArgs(base: string[], paths: string[][], file?: string): string[] | nu
 
 function jvmArgs(config: RunConfig, paths: string[][]): string[] | null {
   // `[class, method]`, or `[class, method, invocation]`: an invocation reruns its method.
-  const tests = paths.filter((p) => p.length >= 2).map((p) => ({ cls: p[0]!, method: p[1]!.replace(/\(.*\)$/, "") }));
+  const tests = paths.filter((p) => p.length >= 2).map((p) => ({ cls: p[0]!, method: jvmMethodName(p[1]!) }));
   const classes = unique(paths.filter((p) => p.length === 1).map((p) => p[0]!));
   if (!tests.length && !classes.length) return null;
   if (isJunitRunner(config)) {
@@ -182,6 +184,13 @@ function jvmArgs(config: RunConfig, paths: string[][]): string[] | null {
       ...classes.filter((c) => !byClass.has(c)),
     ];
     return withMavenTests(config.args, specs.join(","));
+  }
+  if (config.kind === "gradle" && config.args.some((a) => a.startsWith(instrumentationClass))) {
+    const filters = unique([...tests.map((t) => `${t.cls}#${t.method}`), ...classes]);
+    return [
+      ...config.args.filter((a) => !a.startsWith(instrumentationClass)),
+      instrumentationClass + filters.join(","),
+    ];
   }
   const filters = [...unique(tests.map((t) => `${t.cls}.${t.method}`)), ...classes];
   return [...dropFlag(config.args, ["--tests"]), ...filters.flatMap((f) => ["--tests", f])];
@@ -350,7 +359,7 @@ function builtinTestsConfig(config: RunConfig, paths: string[][], name: string):
       args = doctestRerunArgs(config.args, paths);
       break;
     case "phpunit":
-      args = phpunitArgs(config.args, { filter: phpunitFilter(paths) });
+      args = phpunitArgs(config.args, { filter: phpunitFilter(paths, "leaf") });
       break;
     case "go":
       args = goArgs(config.args, paths, config.params?.scope === "file" ? config.params.target : undefined);

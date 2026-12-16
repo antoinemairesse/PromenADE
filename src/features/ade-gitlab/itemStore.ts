@@ -3,10 +3,16 @@
  * threads, award emojis, and for a merge request its pipeline, approvals and diff (for the code
  * of its diff threads). Every change (a reply, a resolved thread, an emoji, an approval) is sent
  * through glab, then the part it touched is loaded again.
+ *
+ * Big merge requests stay cheap: the diff is only read for the files threads are on (a few
+ * pages at most), and the emojis of a comment and the file a thread is on are asked for once
+ * the comment shows, a few at a time.
  */
 import { useEffect } from "react";
 import { create } from "zustand";
 import {
+  DIFF_PAGE,
+  DIFF_PAGES_MAX,
   diffSnippet,
   fileSnippet,
   parseDiff,
@@ -22,7 +28,7 @@ import {
   type GLPosition,
 } from "./item";
 import type { GitLabProject, GLKind, GLUser } from "./model";
-import { errorText, glab, glabText, useGitLab } from "./store";
+import { currentUser, errorText, glab, glabText, useGitLab } from "./store";
 
 /** A merge request or issue another one links to (the issues a merge request closes…). */
 export interface GLRef {
@@ -41,6 +47,7 @@ export interface ItemState {
   noteAwards: Record<number, GLAward[]>;
   approvals: GLApprovals | null;
   jobs: GLJob[];
+  /** The file diffs the threads are on; null until read. */
   diffs: GLFileDiff[] | null;
   /** Issues the merge request closes, or merge requests related to the issue. */
   related: GLRef[];
@@ -48,6 +55,8 @@ export interface ItemState {
   busy: boolean;
   /** Why the last change failed. */
   actionError: string | null;
+  /** When it was last loaded (ms), to not load it again each time its tab shows. */
+  loadedAt: number;
 }
 
 interface ItemsState {
@@ -77,6 +86,7 @@ const EMPTY: ItemState = {
   related: [],
   busy: false,
   actionError: null,
+  loadedAt: 0,
 };
 
 function patch(kind: GLKind, iid: number, change: Partial<ItemState>) {
@@ -93,51 +103,154 @@ const project = (): GitLabProject => {
 /** Loads what nothing else needs right away, without failing the page. */
 const optional = <T>(promise: Promise<T>, fallback: T) => promise.catch(() => fallback);
 
-async function loadShared(p: GitLabProject) {
-  const { me, labels } = useGitLabItems.getState();
-  const [user, list] = await Promise.all([
-    me ? Promise.resolve(me) : optional(glab<GLUser>("GET", "user"), null),
-    Object.keys(labels).length ? Promise.resolve(null) : optional(glab<GLLabel[]>("GET", paths.labels(p)), null),
-  ]);
-  useGitLabItems.setState((s) => ({
-    me: user ?? s.me,
-    labels: list ? Object.fromEntries(list.map((l) => [l.name, l])) : s.labels,
-  }));
+async function loadMe() {
+  if (useGitLabItems.getState().me) return;
+  const user = await optional(currentUser(), null);
+  if (user) useGitLabItems.setState({ me: user });
 }
 
-async function loadNoteAwards(p: GitLabProject, kind: GLKind, iid: number, discussions: readonly GLDiscussion[]) {
-  const notes = discussions.flatMap((d) => d.notes).filter((n) => !n.system);
-  const awards = await Promise.all(
-    notes.map((n) => optional(glab<GLAward[]>("GET", paths.awards(p, kind, iid, n.id)), [] as GLAward[])),
-  );
-  patch(kind, iid, { noteAwards: Object.fromEntries(notes.map((n, i) => [n.id, awards[i] ?? []])) });
+interface LabelsOf {
+  labels: (GLLabel | string)[];
+}
+
+/** The colours of the item's labels not known yet: the item with its labels' details. */
+async function loadLabels(p: GitLabProject, kind: GLKind, iid: number, names: readonly string[]) {
+  const known = useGitLabItems.getState().labels;
+  if (names.every((n) => known[n])) return;
+  const list = await optional(glab<LabelsOf[]>("GET", paths.labelsOf(p, kind, iid)), null);
+  const found = (list?.[0]?.labels ?? []).filter((l): l is GLLabel => typeof l === "object" && !!l?.name);
+  if (found.length)
+    useGitLabItems.setState((s) => ({ labels: { ...s.labels, ...Object.fromEntries(found.map((l) => [l.name, l])) } }));
+}
+
+/** At most this many emoji and file requests at a time (a merge request may have hundreds of comments). */
+const LAZY_AT_ONCE = 4;
+const lazyQueue: (() => Promise<void>)[] = [];
+let lazyRunning = 0;
+
+function lazily(task: () => Promise<void>) {
+  lazyQueue.push(task);
+  pump();
+}
+
+function pump() {
+  while (lazyRunning < LAZY_AT_ONCE && lazyQueue.length) {
+    const task = lazyQueue.shift()!;
+    lazyRunning++;
+    void task()
+      .catch(() => {})
+      .finally(() => {
+        lazyRunning--;
+        pump();
+      });
+  }
+}
+
+/** The comments whose emojis are being asked for: `kind:iid:note`. */
+const askingAwards = new Set<string>();
+
+/** The award emojis of a comment, asked for once it shows (and not again once known). */
+export function loadNoteAwards(kind: GLKind, iid: number, note: number): void {
+  const key = `${itemKey(kind, iid)}:${note}`;
+  if (askingAwards.has(key) || useGitLabItems.getState().items[itemKey(kind, iid)]?.noteAwards[note]) return;
+  askingAwards.add(key);
+  lazily(async () => {
+    try {
+      const awards = await optional(glab<GLAward[]>("GET", paths.awards(project(), kind, iid, note)), []);
+      patch(kind, iid, {
+        noteAwards: { ...useGitLabItems.getState().items[itemKey(kind, iid)]?.noteAwards, [note]: awards ?? [] },
+      });
+    } finally {
+      askingAwards.delete(key);
+    }
+  });
 }
 
 async function loadDiscussions(p: GitLabProject, kind: GLKind, iid: number) {
+  // Every thread (paginated): hundreds of comments are a few pages, and the page shows them all.
   const discussions = (await glab<GLDiscussion[]>("GET", paths.discussions(p, kind, iid), undefined, true)) ?? [];
   patch(kind, iid, { discussions });
-  void loadNoteAwards(p, kind, iid, discussions);
+  return discussions;
 }
 
-/** Loads (or reloads) a merge request or an issue with everything its page shows. */
-export async function loadItem(kind: GLKind, iid: number): Promise<void> {
-  const current = useGitLabItems.getState().items[itemKey(kind, iid)];
+/** The files the diff threads are on. */
+function threadFiles(discussions: readonly GLDiscussion[]): Set<string> {
+  const files = new Set<string>();
+  for (const d of discussions)
+    for (const n of d.notes) {
+      const path = n.position?.new_path ?? n.position?.old_path;
+      if (path) files.add(path);
+    }
+  return files;
+}
+
+/**
+ * The file diffs the threads are on: pages of the merge request's diff until each of their
+ * files is found, a few pages at most. Never the whole diff of a big merge request; a thread
+ * on a file further on shows that file's code at its commit instead.
+ */
+async function loadThreadDiffs(p: GitLabProject, iid: number, discussions: readonly GLDiscussion[]) {
+  const wanted = threadFiles(discussions);
+  if (!wanted.size) return [];
+  const found: GLFileDiff[] = [];
+  for (let page = 1; page <= DIFF_PAGES_MAX && wanted.size; page++) {
+    // oxlint-disable-next-line no-await-in-loop -- one page after the other, until the files are found
+    const list = (await glab<GLFileDiff[]>("GET", paths.diffs(p, iid, page))) ?? [];
+    for (const d of list)
+      if (wanted.has(d.new_path) || wanted.has(d.old_path)) {
+        found.push(d);
+        wanted.delete(d.new_path);
+        wanted.delete(d.old_path);
+      }
+    if (list.length < DIFF_PAGE) break;
+  }
+  return found;
+}
+
+/** How long a loaded item counts as fresh when its tab shows again (the Refresh button reloads it). */
+const ITEM_FRESH_FOR = 60_000;
+
+const loading = new Map<string, Promise<void>>();
+
+/**
+ * Loads (or reloads) a merge request or an issue with everything its page shows. Without
+ * `force`, an item loaded in the last minute or being loaded is not asked for again.
+ */
+export function loadItem(kind: GLKind, iid: number, force = false): Promise<void> {
+  const key = itemKey(kind, iid);
+  const running = loading.get(key);
+  if (running) return running;
+  const current = useGitLabItems.getState().items[key];
+  if (!force && current?.details && current.status === "ready" && Date.now() - current.loadedAt < ITEM_FRESH_FOR)
+    return Promise.resolve();
+  const promise = fetchItem(kind, iid, force).finally(() => loading.delete(key));
+  loading.set(key, promise);
+  return promise;
+}
+
+async function fetchItem(kind: GLKind, iid: number, force: boolean): Promise<void> {
+  const key = itemKey(kind, iid);
+  const current = useGitLabItems.getState().items[key];
   patch(kind, iid, { status: current?.details ? "ready" : "loading", error: null });
+  // The emojis of the comments are asked for again as they show.
+  if (force) patch(kind, iid, { noteAwards: {} });
   try {
     const p = project();
-    void loadShared(p);
-    const [details, awards] = await Promise.all([
+    void loadMe();
+    const [details, awards, discussions] = await Promise.all([
       glab<GLItemDetails>("GET", paths.item(p, kind, iid)),
       optional(glab<GLAward[]>("GET", paths.awards(p, kind, iid, null)), []),
       loadDiscussions(p, kind, iid),
     ]);
-    patch(kind, iid, { details, awards: awards ?? [], status: "ready" });
+    patch(kind, iid, { details, awards: awards ?? [], status: "ready", loadedAt: Date.now() });
+    void loadLabels(p, kind, iid, details.labels ?? []);
     if (kind === "mr") {
       const pipeline = details.head_pipeline?.id;
       const [approvals, jobs, diffs, related] = await Promise.all([
         optional(glab<GLApprovals>("GET", paths.approvals(p, iid)), null),
+        // The head pipeline's jobs: one page (100), not every pipeline of the merge request.
         pipeline ? optional(glab<GLJob[]>("GET", paths.jobs(p, pipeline)), []) : Promise.resolve([]),
-        optional(glab<GLFileDiff[]>("GET", paths.diffs(p, iid), undefined, true), null),
+        optional(loadThreadDiffs(p, iid, discussions), [] as GLFileDiff[]),
         optional(glab<GLRef[]>("GET", paths.closingIssues(p, iid)), []),
       ]);
       patch(kind, iid, { approvals, jobs: jobs ?? [], diffs, related: related ?? [] });
@@ -246,31 +359,46 @@ export const setOpen = (kind: GLKind, iid: number, open: boolean) =>
   );
 
 /** The code a diff thread is about: from the merge request's diff, else the file at that commit. */
-export function useSnippet(iid: number, position: GLPosition | null | undefined): DiffLine[] | null {
+const parsed = new WeakMap<GLFileDiff, DiffLine[]>();
+
+/** A file's diff lines, parsed once (a big file's diff has thousands, and each thread on it reads them). */
+function diffLines(diff: GLFileDiff): DiffLine[] {
+  let lines = parsed.get(diff);
+  if (!lines) parsed.set(diff, (lines = parseDiff(diff.diff ?? "")));
+  return lines;
+}
+
+/**
+ * The code a diff thread is about: from the merge request's diff, else the file at that commit
+ * (asked for only once the thread shows: `visible`).
+ */
+export function useSnippet(iid: number, position: GLPosition | null | undefined, visible = true): DiffLine[] | null {
   const diffs = useGitLabItems((s) => s.items[itemKey("mr", iid)]?.diffs ?? null);
   const path = position ? (position.new_path ?? position.old_path) : null;
   const line = position ? (position.new_line ?? position.old_line) : null;
   const fileKey = position && path ? `${path}@${position.head_sha}` : "";
   const file = useGitLabItems((s) => (fileKey ? s.files[fileKey] : undefined));
   const diff = path ? diffs?.find((d) => d.new_path === path || d.old_path === path) : undefined;
-  const fromDiff = diff && position ? diffSnippet(parseDiff(diff.diff), position) : null;
+  const fromDiff = diff && position ? diffSnippet(diffLines(diff), position) : null;
   // Once the diff is loaded and does not show the line, the file at that commit is fetched.
-  const needFile = !fromDiff && diffs !== null && !!fileKey && !!line && file === undefined;
+  const needFile = visible && !fromDiff && diffs !== null && !!fileKey && !!line && file === undefined;
   useEffect(() => {
-    if (needFile && path && position) void loadFile(path, position.head_sha, fileKey);
+    if (needFile && path && position) loadFile(path, position.head_sha, fileKey);
   }, [needFile, path, position, fileKey]);
   if (fromDiff) return fromDiff;
   return file && line ? fileSnippet(file, line) : null;
 }
 
-async function loadFile(path: string, sha: string, key: string) {
+function loadFile(path: string, sha: string, key: string) {
   useGitLabItems.setState((s) => ({ files: { ...s.files, [key]: null } }));
-  try {
-    const text = await glabText("GET", paths.rawFile(project(), path, sha));
-    useGitLabItems.setState((s) => ({ files: { ...s.files, [key]: text } }));
-  } catch {
-    // Left empty: the thread shows its file and line without the code.
-  }
+  lazily(async () => {
+    try {
+      const text = await glabText("GET", paths.rawFile(project(), path, sha));
+      useGitLabItems.setState((s) => ({ files: { ...s.files, [key]: text } }));
+    } catch {
+      // Left empty: the thread shows its file and line without the code.
+    }
+  });
 }
 
 const MIME: Record<string, string> = {

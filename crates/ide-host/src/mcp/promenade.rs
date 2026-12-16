@@ -9,13 +9,15 @@ use ide_core::{IdeError, IdeResult, IpcPath};
 use serde_json::{Value, json};
 
 pub(super) fn tools() -> Vec<Tool> {
-    vec![show_review_plan(), annotate_code(), clear_annotations(), show_tasks(), update_task()]
+    vec![show_review_plan(), annotate_code(), annotate_code_batch(), clear_annotations(), show_tasks(), update_task()]
 }
 
-/// `raw` resolved inside the project, as the window names files.
-fn ui_path(call: &Call, raw: &str) -> IdeResult<Value> {
+/// `raw` resolved inside the project, as the window names files; `existing` when the file must
+/// be there (a note goes between its lines). A review plan's files need not be: a merge request
+/// that deletes a file lists it, and a risk can be about it.
+fn ui_path(call: &Call, raw: &str, existing: bool) -> IdeResult<Value> {
     let path = call.resolve_inside(raw)?;
-    if !path.is_file() {
+    if existing && !path.is_file() {
         return Err(IdeError::not_found(format!("File {raw} doesn't exist")));
     }
     serde_json::to_value(IpcPath(path)).map_err(|e| IdeError::invalid(e.to_string()))
@@ -31,21 +33,30 @@ async fn forward(call: Call) -> IdeResult<Output> {
     };
     args.remove(PROJECT_PATH);
     if let Some(Value::String(raw)) = args.get("filePath").cloned() {
-        args.insert("filePath".into(), ui_path(&call, &raw)?);
+        args.insert("filePath".into(), ui_path(&call, &raw, true)?);
     }
     if let Some(Value::Array(files)) = args.get_mut("files") {
         for file in files.iter_mut() {
             let Some(raw) = file.get("path").and_then(Value::as_str).map(str::to_owned) else {
                 return Err(IdeError::invalid("each entry of `files` needs a `path`"));
             };
-            file["path"] = ui_path(&call, &raw)?;
+            file["path"] = ui_path(&call, &raw, false)?;
+        }
+    }
+    if let Some(Value::Array(notes)) = args.get_mut("notes") {
+        for (i, note) in notes.iter_mut().enumerate() {
+            let Some(raw) = note.get("filePath").and_then(Value::as_str).map(str::to_owned) else {
+                return Err(IdeError::invalid(format!("notes[{i}] needs a `filePath`")));
+            };
+            note["filePath"] =
+                ui_path(&call, &raw, true).map_err(|e| IdeError::not_found(format!("notes[{i}]: {e}")))?;
         }
     }
     for list in ["risks", "questions"] {
         if let Some(Value::Array(items)) = args.get_mut(list) {
             for item in items.iter_mut() {
                 if let Some(raw) = item.get("filePath").and_then(Value::as_str).map(str::to_owned) {
-                    item["filePath"] = ui_path(&call, &raw)?;
+                    item["filePath"] = ui_path(&call, &raw, false)?;
                 }
             }
         }
@@ -131,6 +142,35 @@ id and the file's blocks still unexplained.",
     .param(Param::required("line", ParamType::Integer, "1-based first line of the block"))
     .param(Param::optional("endLine", ParamType::Integer, "1-based last line of the block"))
     .param(Param::required("text", ParamType::String, "The explanation, in Markdown"))
+}
+
+fn annotate_code_batch() -> Tool {
+    Tool::new(
+        "annotate_code_batch",
+        "annotate_code for many blocks at once: the notes of a whole file, or of several files, in
+one call. Prefer it to annotate_code as soon as there is more than one block to explain: a large
+merge request then takes a few calls instead of one per block. Returns how many notes were added
+and the blocks still unexplained.",
+        forward,
+    )
+    .schema_param(
+        "notes",
+        true,
+        json!({
+            "type": "array",
+            "description": "The notes, each explaining one block of changes",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "filePath": { "type": "string", "description": "Path relative to the project root" },
+                    "line": { "type": "integer", "description": "1-based first line of the block" },
+                    "endLine": { "type": "integer", "description": "1-based last line of the block" },
+                    "text": { "type": "string", "description": "The explanation, in Markdown" }
+                },
+                "required": ["filePath", "line", "text"]
+            }
+        }),
+    )
 }
 
 fn clear_annotations() -> Tool {

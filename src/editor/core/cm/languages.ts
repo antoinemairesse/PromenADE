@@ -12,8 +12,6 @@ import {
   LanguageSupport,
   StreamLanguage,
   delimitedIndent,
-  foldInside,
-  foldNodeProp,
   type Language,
   indentNodeProp,
   indentService,
@@ -29,8 +27,11 @@ import type { BracketSyntax } from "./rainbowBrackets";
 import { _languageMode, editorsFor } from "@/editor/api";
 import { wildcardMatch } from "@/platform/fileTypes";
 import { JS_TAGS } from "./jsTags";
+import { rustMacro, rustSelf } from "./highlight";
 import { docCommentTags } from "./docCommentTags";
+import { COMMENT_HOSTS, withCommentInjections } from "./commentHosts";
 import type { FencedCodeMode } from "./markdown";
+import { sqlEditorLanguage } from "../../sqlEditorLanguage";
 
 let infos: Map<string, LanguageInfo> | null = null;
 let infosPromise: Promise<Map<string, LanguageInfo>> | null = null;
@@ -139,20 +140,6 @@ export function languagesForPath(path: string): readonly LanguageInfo[] | undefi
   return [...found];
 }
 
-/**
- * Folds the SELECT part of a multi-line SQL statement: from the end of the line with the
- * statement's own `SELECT` keyword (not one inside a subquery) to the statement's end, so the
- * `SELECT …` line and an `INSERT … SELECT`'s INSERT line stay visible.
- */
-function foldSelectPart(node: SyntaxNode, state: EditorState) {
-  let select: SyntaxNode | null = null;
-  for (let child = node.firstChild; child && !select; child = child.nextSibling)
-    if (child.name === "Keyword" && state.sliceDoc(child.from, child.to).toLowerCase() === "select") select = child;
-  if (!select) return null;
-  const line = state.doc.lineAt(select.from);
-  return line.to < node.to && line.number !== state.doc.lineAt(node.to).number ? { from: line.to, to: node.to } : null;
-}
-
 const supports = new Map<string, Promise<LanguageSupport | null>>();
 
 /** Frontend modes that extend or replace the bundled parsers. */
@@ -163,16 +150,7 @@ const OWN_MODES = [
     load: async () => {
       const { sql, StandardSQL } = await import("@codemirror/lang-sql");
       const support = sql({ dialect: StandardSQL });
-      // lang-sql tags `"public"."t"` like a string; it names a schema and a table, as IDEA colours it.
-      // Its `Parens` node wraps every parenthesised expression (subqueries, `IN (...)`, `VALUES (...)`),
-      // which has no backend tree-sitter grammar, so fold it like IDEA folds a bracket block.
-      const language = (support.language as LRLanguage).configure({
-        props: [
-          styleTags({ QuotedIdentifier: t.name }),
-          foldNodeProp.add({ Parens: foldInside, Statement: foldSelectPart }),
-        ],
-      });
-      return new LanguageSupport(language, support.support);
+      return new LanguageSupport(sqlEditorLanguage(StandardSQL), support.support);
     },
   }),
   LanguageDescription.of({
@@ -213,9 +191,24 @@ const OWN_MODES = [
     load: async () => new LanguageSupport(StreamLanguage.define((await import("./typst")).typstParser)),
   }),
   LanguageDescription.of({
+    name: "HLSL",
+    extensions: ["hlsl", "hlsli", "cginc", "compute"],
+    load: () => import("./shaderlab").then((m) => new LanguageSupport(m.hlslLanguage)),
+  }),
+  LanguageDescription.of({
+    name: "ShaderLab",
+    extensions: ["shader"],
+    load: () => import("./shaderlab").then((m) => new LanguageSupport(m.shaderLabLanguage)),
+  }),
+  LanguageDescription.of({
     name: "Gherkin",
     extensions: ["feature"],
     load: () => import("./gherkin").then((m) => m.gherkinSupport()),
+  }),
+  LanguageDescription.of({
+    name: "Protobuf Text Format",
+    extensions: ["txtpb", "textproto", "pbtxt", "textpb"],
+    load: () => import("./textproto").then((m) => m.textprotoSupport()),
   }),
   LanguageDescription.of({
     name: "Log",
@@ -258,10 +251,10 @@ const OWN_MODES = [
       load: () => import("./templateLanguages").then((m) => m.javascriptWithTemplates(config, templateLanguage)),
     }),
   ),
-  // JPQL / SQL in `@Query`, SpEL and property placeholders in Spring annotation strings.
+  // JPQL / SQL in `@Query`, SpEL and property placeholders in Spring annotation strings; `// language=` comments.
   LanguageDescription.of({
     name: "Java",
-    load: () => import("./javaInjections").then((m) => m.javaWithInjections()),
+    load: () => import("./javaInjections").then((m) => m.javaWithInjections(templateLanguage)),
   }),
   // Only for template literals: `.graphql` files keep the backend's tree-sitter highlighting.
   LanguageDescription.of({
@@ -279,6 +272,12 @@ const OWN_MODES = [
     alias: ["erb", "rhtml"],
     extensions: ["erb", "rhtml"],
     load: () => import("./erb").then((m) => m.erb()),
+  }),
+  LanguageDescription.of({
+    name: "T4",
+    alias: ["t4", "tt"],
+    extensions: ["tt", "ttinclude"],
+    load: () => import("./t4").then((m) => m.t4()),
   }),
   LanguageDescription.of({
     name: "Blade",
@@ -329,6 +328,11 @@ const OWN_MODES = [
     name: "Astro",
     extensions: ["astro"],
     load: () => import("./astro").then((m) => m.astro()),
+  }),
+  LanguageDescription.of({
+    name: "Svelte",
+    extensions: ["svelte"],
+    load: () => import("./svelte").then((m) => m.svelte()),
   }),
   // Overrides the language-data HTML mode so versioned `<script>` types highlight as JavaScript.
   LanguageDescription.of({
@@ -597,12 +601,23 @@ const EXTRA_TAGS: Record<string, Parameters<typeof styleTags>[0]> = {
   Java: JAVA_TAGS,
   // CLion colours `this` as a keyword, RustRover `self`.
   "C++": { this: t.keyword },
-  Rust: { self: t.keyword },
+  Rust: {
+    self: rustSelf,
+    "MacroInvocation/Identifier MacroInvocation/ScopedIdentifier/Identifier": rustMacro,
+    "MacroInvocation/TypeIdentifier MacroInvocation/ScopedIdentifier/TypeIdentifier": rustMacro,
+    'MacroInvocation/"!"': rustMacro,
+    // The grammar tags every `!` as a macro's; a negation is an operator.
+    'UnaryExpression/"!"': t.logicOperator,
+  },
   PHP: {
     "; ,": t.separator,
     "ClassDeclaration/Name BaseClause/Name InterfaceClause/Name": t.className,
     "MethodDeclaration/Name FunctionDefinition/Name": t.function(t.definition(t.variableName)),
     "PropertyDeclaration/VariableDeclarator/VariableName": t.definition(t.propertyName),
+    // `#[Name, …]` takes the Metadata colour, as PhpStorm; arguments keep their own.
+    'Attributes/"#[" Attributes/"]" Attribute/Name Attribute/QualifiedName/...': t.annotation,
+    // Outranks the stock namespace and `\\` tags, which would otherwise win over the inherited colour.
+    'Attribute/QualifiedName/NamespaceName/... Attribute/QualifiedName/"\\\\"': t.annotation,
   },
   Go: GO_TAGS,
   CSS: CSS_TAGS,
@@ -758,8 +773,14 @@ function patchSupport(desc: LanguageDescription, support: LanguageSupport): Lang
   const props = [...(extra ? [styleTags(extra)] : []), ...(EXTRA_PROPS[desc.name] ?? [])];
   const language =
     props.length && support.language instanceof LRLanguage ? support.language.configure({ props }) : support.language;
-  const result = new LanguageSupport(language, [
-    support.support,
+  const host = COMMENT_HOSTS[desc.name];
+  // `# language=sql` and `// language=sql` name the language of the string after them.
+  const injected =
+    host && language instanceof LRLanguage
+      ? withCommentInjections(new LanguageSupport(language, support.support), host, templateLanguage)
+      : null;
+  const result = new LanguageSupport(injected?.language ?? language, [
+    injected?.support ?? support.support,
     ...(EXTRA_SUPPORT[desc.name] ?? []),
     docCommentTags(desc.name),
     EditorView.editorAttributes.of({ "data-language": desc.name }),
@@ -799,18 +820,35 @@ const NO_INDENT_LANGS = new Set([
  */
 const BRACE_INDENT_OVER_MODE = new Set(["slint"]);
 
+/** The definition's `[editing]` rules (plugin languages, data-only languages). */
+function editingRules(language: string | undefined) {
+  return language ? languageInfo(language)?.editing : undefined;
+}
+
+const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const dedentPatterns = new Map<string, RegExp>();
+function dedentPattern(words: readonly string[]): RegExp {
+  const key = words.join("\n");
+  let re = dedentPatterns.get(key);
+  if (!re) dedentPatterns.set(key, (re = new RegExp(`^\\s*(?:${words.map(escapeRegExp).join("|")})\\b`)));
+  return re;
+}
+
 function opensBlock(code: string, language: string | undefined): boolean {
   if (!code) return false;
   if (/[{([]$/.test(code)) return true;
   if (COLON_INDENT_LANGS.has(language ?? "") && code.endsWith(":")) return true;
+  if (editingRules(language)?.indentAfter?.some((end) => code.endsWith(end))) return true;
   if (language === "elixir") return /\bdo$|->$/.test(code);
   if (KEYWORD_OPEN_LANGS.has(language ?? "") && !/\bend$/.test(code) && KEYWORD_OPEN.test(code)) return true;
   return false;
 }
 
 function dedentsAfter(code: string, language: string | undefined): boolean {
-  if (!COLON_INDENT_LANGS.has(language ?? "")) return false;
-  return DEDENT_STATEMENT.test(code) && !/[,\\]$/.test(code);
+  if (/[,\\]$/.test(code)) return false;
+  if (COLON_INDENT_LANGS.has(language ?? "")) return DEDENT_STATEMENT.test(code);
+  const words = editingRules(language)?.dedentAfter;
+  return !!words?.length && dedentPattern(words).test(code);
 }
 
 /** Hide literal contents before interpreting punctuation as block syntax. */
@@ -875,9 +913,11 @@ export function fallbackIndent(language?: string): Extension {
 }
 
 /** Comment tokens and fallback indentation from the backend definition, below the mode's own data. */
-export function commentTokens(info: LanguageInfo | undefined, language = info?.id): Extension {
+export function commentTokens(info: LanguageInfo | undefined, language = info?.id, path?: string): Extension {
   const lang = language ?? info?.id;
-  const hasComments = !!info && !!(info.lineComment || info.blockComment);
+  // JSON shares its language definition with aliases such as JSON Lines and source maps.
+  const canComment = lang !== "json" || !path || path.toLowerCase().endsWith(".json");
+  const hasComments = canComment && !!info && !!(info.lineComment || info.blockComment);
   const needsIndent = !!lang && !NO_INDENT_LANGS.has(lang);
   if (!hasComments && !needsIndent) return [];
   const data: Record<string, unknown> = {};

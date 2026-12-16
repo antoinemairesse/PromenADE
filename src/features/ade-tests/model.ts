@@ -23,8 +23,16 @@ const TEST_FILE = [
   /\.(test|spec)\.[cm]?[jt]sx?$/,
 ];
 
-/** Whether `path` names a test file. */
-export const isTestFile = (path: string) => TEST_FILE.some((re) => re.test(path.replace(/\\/g, "/")));
+/**
+ * Whether `path` names a test file. Inside the project `root`, only its own folders count: a
+ * project checked out under `~/test/` does not make every Python file a test.
+ */
+export function isTestFile(path: string, root?: string | null): boolean {
+  let p = path.replace(/\\/g, "/");
+  const r = root?.replace(/\\/g, "/").replace(/\/+$/, "");
+  if (r && p.startsWith(`${r}/`)) p = p.slice(r.length + 1);
+  return TEST_FILE.some((re) => re.test(p));
+}
 
 /** `test_five_failures_lock` / `shouldLockAfterFiveFailures` → "five failures lock" / "should lock after five failures". */
 export function humanize(name: string): string {

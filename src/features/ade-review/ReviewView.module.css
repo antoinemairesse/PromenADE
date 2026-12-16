@@ -7,13 +7,15 @@
 .header {
   flex: none;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--space-1);
   padding: var(--space-1) var(--space-2);
   border-bottom: 1px solid var(--border);
 }
 .summary {
-  flex: 1;
+  /* In a narrow window the buttons go to the next line rather than hiding the summary. */
+  flex: 1 1 160px;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -130,7 +132,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-1-5);
   margin-top: var(--space-1-5);
   padding: 3px 8px;
   border: 0;
@@ -240,11 +242,14 @@
 }
 .askRow {
   display: flex;
+  /* A narrow window puts the language on the next line rather than over what follows. */
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--space-1);
   margin: var(--space-1-5) var(--space-2) 0;
 }
 .language {
+  white-space: nowrap;
   padding: 0 var(--space-1);
   height: var(--h-row);
   border: 0;
@@ -259,6 +264,7 @@
   color: var(--fg);
 }
 .askAi {
+  white-space: nowrap;
   display: flex;
   align-items: center;
   gap: var(--space-1);
@@ -278,14 +284,14 @@
   display: inline-flex;
   flex: none;
   align-items: center;
-  gap: 2px;
+  gap: var(--space-0-5);
   color: var(--accent);
   font-size: var(--fs-small);
 }
 .stats {
   display: inline-flex;
   flex: none;
-  gap: 4px;
+  gap: var(--space-1);
   font-family: var(--font-mono, monospace);
   font-size: var(--fs-small);
 }
@@ -340,4 +346,26 @@
 }
 .mcpOn:hover {
   background: var(--bg-hover);
+}
+
+/* Many files changed: the target branch may be the wrong one. */
+.manyFiles {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-1);
+  margin: var(--space-1-5) var(--space-2) 0;
+  padding: 6px 8px;
+  border: 1px solid var(--warning);
+  border-radius: var(--radius-control);
+  color: var(--fg-secondary);
+}
+.manyFilesText {
+  display: flex;
+  gap: var(--space-1-5);
+}
+.manyFilesText > :first-child {
+  flex: none;
+  margin-top: 2px;
+  color: var(--warning);
 }

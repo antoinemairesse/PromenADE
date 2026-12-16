@@ -72,7 +72,7 @@ describe("reviewPrompt", () => {
     ]);
     expect(prompt).toContain("against `origin/main`");
     expect(prompt).toContain("- a.ts\n- new.ts (from old.ts) [renamed]\n- x.ts [new, not committed]");
-    for (const tool of ["show_review_plan", "annotate_code", "clear_annotations"])
+    for (const tool of ["show_review_plan", "annotate_code_batch", "clear_annotations"])
       expect(prompt).toContain(`\`${tool}\``);
     expect(prompt).toContain("Do not change any file.");
     expect(prompt).toContain("in English.");

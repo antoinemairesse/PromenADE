@@ -20,6 +20,31 @@ import { usePlugins } from "./store";
 
 const INDEX_BATCH_SIZE = 128;
 
+/** Whether file `name` matches a `filenames` entry: the name itself, or a pattern where `*` matches
+ * any run of characters and `?` one (as a language's `filenames`). */
+export function fileNameMatches(pattern: string, name: string): boolean {
+  let p = 0;
+  let n = 0;
+  let star = -1;
+  let mark = 0;
+  while (n < name.length) {
+    if (p < pattern.length && (pattern[p] === "?" || pattern[p] === name[n])) {
+      p++;
+      n++;
+    } else if (p < pattern.length && pattern[p] === "*") {
+      star = ++p;
+      mark = n;
+    } else if (star >= 0) {
+      p = star;
+      n = ++mark;
+    } else return false;
+  }
+  while (pattern[p] === "*") p++;
+  return p === pattern.length;
+}
+/** Background indexing waits this long after the plugin crashes on it the 1st and 2nd time; the 3rd stops it. */
+const CRASH_RETRY_DELAYS = [15_000, 60_000];
+
 export function startPluginNavigation(): () => void {
   if (!isTauri()) return () => {};
   let generation = 0;
@@ -39,6 +64,13 @@ export function startPluginNavigation(): () => void {
   const known = new Set<string>();
   let signature = "";
   let reportedError = false;
+  /** A plugin crash clears its indexes and so re-runs the work that crashed it. Count crashes
+   * until a full pass succeeds; while paused, background indexing waits (or has stopped). */
+  let crashes = 0;
+  let paused = false;
+  let retryTimer: ReturnType<typeof setTimeout> | undefined;
+  let lastFailureAt = 0;
+  let lastError: unknown = "plugin crashed";
   function report(error: unknown) {
     console.warn("Plugin navigation", error);
     if (reportedError) return;
@@ -56,26 +88,33 @@ export function startPluginNavigation(): () => void {
     reportedTruncated = true;
     const project = useProject.getState().project;
     const name = project?.displayName || project?.name || "";
+    const plugins = indexers()
+      .map((p) => p.name)
+      .join(", ");
     notifications().notify({
       group: "plugins",
       level: "warning",
       title: "Plugin navigation indexing truncated",
-      body: tx`Plugin navigation covers ${count.toLocaleString()} of ${total.toLocaleString()} files in ${name}; exclude folders to narrow it`,
+      body: tx`${plugins} indexed only ${count.toLocaleString()} of ${total.toLocaleString()} files in ${name}: their Go to Declaration, Find Usages and gutter markers do not reach the other files. In the Project view, mark folders you don't need (build output, dependencies, generated code) as Excluded to fit the project within the limit.`,
     });
   }
   let fileExtensions = new Set<string>();
+  let fileNames: string[] = [];
   const extensions = () => fileExtensions;
-  const eligible = (path: string) => extensions().has(path.split(".").pop() ?? "");
-  const ready = () =>
-    !disposed &&
-    !!useProject.getState().project?.trusted &&
+  const eligible = (path: string) => {
+    if (extensions().has(path.split(".").pop() ?? "")) return true;
+    const name = path.slice(path.lastIndexOf("/") + 1);
+    return fileNames.some((pattern) => fileNameMatches(pattern, name));
+  };
+  const indexers = () =>
     usePlugins
       .getState()
-      .plugins.some(
+      .plugins.filter(
         (p) =>
           (p.status === "active" || p.status === "inactive") &&
           p.contributions.some((c) => c.point === "documentIndexers"),
       );
+  const ready = () => !disposed && !!useProject.getState().project?.trusted && indexers().length > 0;
   let lastNotifyAt = 0;
   const notify = () => {
     lastNotifyAt = Date.now();
@@ -106,7 +145,7 @@ export function startPluginNavigation(): () => void {
   }
   async function runFlush() {
     timer = undefined;
-    if (running || !ready() || !hasQueued()) return;
+    if (running || paused || !ready() || !hasQueued()) return;
     running = true;
     const at = generation;
     const paths = takeBatch(INDEX_BATCH_SIZE);
@@ -125,8 +164,13 @@ export function startPluginNavigation(): () => void {
         });
         settlePluginMarkers(paths.filter((p) => !isQueued(p)));
         if (openViews.length > 0 || !hasQueued() || Date.now() - lastNotifyAt >= 250) notify();
+        if (discovered && !hasQueued() && !failed.size) crashes = 0;
       }
     } catch (error) {
+      if (!isCancelled(error)) {
+        lastFailureAt = Date.now();
+        lastError = error;
+      }
       if (at === generation && isCancelled(error)) paths.forEach((p) => pending.add(p));
       else if (at === generation) {
         // Not "still updating": the batch is done, its paths just have no fresh index.
@@ -171,13 +215,15 @@ export function startPluginNavigation(): () => void {
     return task;
   }
   async function runDiscovery() {
-    if (!ready() || discovered || discovering) return;
+    if (!ready() || paused || discovered || discovering) return;
     discovering = true;
     const at = generation;
     try {
       const inventory = await call(commands.pluginNavigationFiles());
       if (at !== generation) return;
       fileExtensions = new Set(inventory.extensions);
+      // An older host sends no file names.
+      fileNames = inventory.filenames ?? [];
       discovered = !inventory.indexing;
       discoveryFailed = false;
       const fresh = inventory.paths.filter((p) => !known.has(p));
@@ -194,11 +240,16 @@ export function startPluginNavigation(): () => void {
       if (!discovered && ready() && at === generation) setTimeout(() => void discover(), 1000);
     }
   }
-  function reset() {
+  /** `crash`: the plugin trapped on a batch, so the host dropped its indexes. Keep the streak
+   * and its one notification, and retry after a delay instead of at once. */
+  function reset(crash = false) {
     invalidatePluginMarkers();
     generation++;
     if (request !== null) void commands.cancelRequest(request);
+    request = null;
     clearTimeout(timer);
+    clearTimeout(retryTimer);
+    lastFailureAt = 0;
     priorityPending.clear();
     pending.clear();
     dirty.clear();
@@ -208,8 +259,23 @@ export function startPluginNavigation(): () => void {
     discovering = false;
     discoveryFailed = false;
     discovery = null;
-    reportedError = false;
-    reportedTruncated = false;
+    if (crash) {
+      crashes++;
+      paused = true;
+      const delay = CRASH_RETRY_DELAYS[crashes - 1];
+      if (delay === undefined) report(lastError);
+      else
+        retryTimer = setTimeout(() => {
+          paused = false;
+          void discover();
+          void flush();
+        }, delay);
+    } else {
+      crashes = 0;
+      paused = false;
+      reportedError = false;
+      reportedTruncated = false;
+    }
     notify();
     if (ready())
       void call(commands.pluginNavigationInvalidate(null))
@@ -221,6 +287,12 @@ export function startPluginNavigation(): () => void {
       if (!ready()) return;
       const root = useProject.getState().project!.root;
       if (!path.startsWith(root.endsWith("/") ? root : `${root}/`)) return;
+      if (paused && eligible(path)) {
+        // An explicit request retries once; another crash stops background indexing again.
+        clearTimeout(retryTimer);
+        paused = false;
+        crashes = Math.max(crashes, CRASH_RETRY_DELAYS.length);
+      }
       const at = generation;
       await discover();
       if (!eligible(path)) return;
@@ -232,13 +304,14 @@ export function startPluginNavigation(): () => void {
       const complete = at === generation && discovered && !dirty.size && !failed.size;
       if (complete) return true;
       if (purpose === "usages") return false;
-      if (at === generation && (failed.size || discoveryFailed)) {
+      if (paused || (at === generation && (failed.size || discoveryFailed))) {
         throw new Error(tx`Plugin indexes could not be updated; see the plugin notification`);
       }
       throw new Error(tx`Plugin indexes are still updating; try again shortly`);
     }),
     pluginsBackend().onEvent((event) => {
-      if (event.type === "documentIndexesChanged") reset();
+      // The host clears a plugin's indexes when it crashes: during a batch, or just after one failed.
+      if (event.type === "documentIndexesChanged") reset(request !== null || Date.now() - lastFailureAt < 2000);
     }),
     registerNavigationProvider(async (view, offset) => {
       const doc = docOf(view);

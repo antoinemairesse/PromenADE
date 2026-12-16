@@ -44,10 +44,18 @@ export interface Action {
   /** Additional enablement for a parameterised action or the current selection. */
   enabled?: (c: ActionContext) => boolean;
   /**
+   * Stays enabled while a project opens (`projectOpening`), when every other action is off:
+   * answers to a prompt the open itself waits for (Trust and Open Project?), or grouped
+   * project-tab navigation and management while a tab opens in the background.
+   */
+  whileProjectOpens?: boolean;
+  /**
    * Extra condition for keyboard shortcuts only (menus and Find Action ignore
    * it), e.g. to yield a shared shortcut to an editor action while typing.
    */
   keyWhen?: string;
+  /** Focus condition for preset and inherited keys when independent shortcuts can run project-wide. */
+  sharedKeyWhen?: string;
   /** Extra search terms for the Actions tab. */
   keywords?: string[];
   /** The title comes from outside the IDE (a plugin) and is shown as written; the category still names an IDE group. */
@@ -256,6 +264,7 @@ export function isActionEnabled(action: Action, ctx: ContextKeys = getContext(),
   ctx = contextFor(arg, ctx);
   if (
     ctx.projectOpening &&
+    !action.whileProjectOpens &&
     !["app.quit", "window.next", "window.previous", "window.toggleFullScreen"].includes(action.id)
   )
     return false;

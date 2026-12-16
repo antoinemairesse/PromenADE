@@ -1,6 +1,9 @@
 import { emit } from "@tauri-apps/api/event";
 import { clearMocks, mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { afterEach, expect, it, vi } from "vitest";
+import { setMachineRoute } from "@/platform/tauriCore";
+import { executeAction } from "@/platform/actions";
+import { registerFontZoomSurface } from "@/workbench/contributions";
 import { activateDiffWindow, showDiffWindow } from "../DiffWindow";
 import { chainNeighbour, openDiff, withChain, workingDiffData } from "../diffInput";
 import { setAllInOneDiff } from "../allInOneDiff";
@@ -20,7 +23,35 @@ vi.mock("@/editor/core/embeddedDocuments", () => ({
 
 afterEach(clearMocks);
 
-it("passes the ordered working-tree diff chain to the separate window", () => {
+it("keeps the diff in the phone workbench", async () => {
+  const fallback = vi.fn();
+  const launch = vi.fn();
+  mockIPC(launch);
+  setMachineRoute(() => null);
+  try {
+    expect(await showDiffWindow(workingDiffData("/repo/a.ts"), fallback)).toBe(true);
+    expect(fallback).toHaveBeenCalledOnce();
+    expect(launch).not.toHaveBeenCalled();
+  } finally {
+    setMachineRoute(null);
+  }
+});
+
+it("sends agent bases as text to the separate window", async () => {
+  const launch = vi.fn();
+  mockIPC((command, args) => {
+    if (command === "agent_base_text") return "before";
+    if (command === "window_open_diff") launch(args);
+    return null;
+  });
+  await showDiffWindow(
+    { ...workingDiffData("/repo/a.ts"), left: { type: "agentBase", task: "one", label: "Base" } },
+    vi.fn(),
+  );
+  expect(launch.mock.calls[0]?.[0].diff.left).toEqual({ type: "text", label: "Base", text: "before" });
+});
+
+it("passes the ordered working-tree diff chain to the separate window", async () => {
   const launch = vi.fn();
   mockIPC((command, args) => {
     if (command === "window_open_diff") launch(args);
@@ -28,7 +59,7 @@ it("passes the ordered working-tree diff chain to the separate window", () => {
   });
   const diffs = ["/repo/a.ts", "/repo/b.ts", "/repo/c.ts"].map((path) => workingDiffData(path));
 
-  showDiffWindow(withChain(diffs, 1), vi.fn());
+  await showDiffWindow(withChain(diffs, 1), vi.fn());
 
   expect(launch).toHaveBeenCalledWith(
     expect.objectContaining({ diff: expect.objectContaining({ path: "/repo/b.ts", chain: diffs }) }),
@@ -85,5 +116,40 @@ it("keeps diff navigation local and resumes a later open request when closing is
     cancelClose({ button: "cancel" });
     stop();
     setAllInOneDiff(false);
+  }
+});
+
+it("registers font-size actions in standalone diff windows so the keymap zooms the diff surface", async () => {
+  mockWindows("diff-main-2");
+  mockIPC((command) => {
+    switch (command) {
+      case "window_take_launch":
+        return { diffWindow: workingDiffData("/repo/a.ts") };
+      case "project_current":
+        return { name: "repo", root: "/repo", settings: {} };
+      case "vcs_roots":
+        return [{ root: "/repo" }];
+    }
+    return null;
+  });
+  const host = document.createElement("div");
+  host.tabIndex = -1;
+  document.body.appendChild(host);
+  const deltas: number[] = [];
+  const release = registerFontZoomSurface(host, (delta) => deltas.push(delta));
+  const stop = activateDiffWindow("main");
+  try {
+    await vi.waitFor(async () => {
+      host.focus();
+      expect(await executeAction("editor.increaseFontSize")).toBe(true);
+    });
+    expect(await executeAction("editor.decreaseFontSize")).toBe(true);
+    expect(await executeAction("editor.resetFontSize")).toBe(true);
+    expect(await executeAction("editor.resetFontSizeAll")).toBe(true);
+    expect(deltas).toEqual([1, -1, 0, 0]);
+  } finally {
+    stop();
+    release();
+    host.remove();
   }
 });

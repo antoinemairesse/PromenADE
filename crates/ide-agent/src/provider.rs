@@ -3,8 +3,8 @@
 //! Registry, see `registry`).
 
 use crate::{
-    AcpImportOutcome, AgentCommandReadOnlyReason, AgentProvider, AgentSource, CustomAgentInput, EnvSecrets,
-    GhAuthAccount,
+    AcpImportOutcome, AgentCommandReadOnlyReason, AgentExecutable, AgentExecutables, AgentProvider, AgentSource,
+    CustomAgentInput, EnvSecrets, GhAuthAccount,
 };
 use ide_core::{IdeError, IdeResult};
 use serde::{Deserialize, Serialize};
@@ -39,6 +39,7 @@ pub(crate) struct ProviderSpec {
     pub args: Vec<String>,
     /// Number of trailing arguments added by the built-in agent's settings.
     pub additional_args_len: usize,
+    pub service: Option<ide_ai::ResolvedModel>,
     pub env: Vec<(String, String)>,
     /// How to sign in when the agent reports it needs authentication.
     pub login_hint: String,
@@ -86,6 +87,7 @@ const BUILTIN: &[(&str, &str, Driver, &[&str], &str)] = &[
     ("qwen", "Qwen Code", Driver::Acp, &["qwen", "--experimental-acp"], "Run `qwen` in a terminal and sign in."),
     ("qoder", "Qoder", Driver::Acp, &["qodercli", "--acp"], "Run `qodercli login` in a terminal."),
     ("qodercn", "Qoder CN", Driver::Acp, &["qoderclicn", "--acp"], "Run `qoderclicn login` in a terminal."),
+    ("codebuddy", "CodeBuddy Code", Driver::Acp, &["codebuddy", "--acp"], "Run `codebuddy` in a terminal and sign in."),
     ("kimi", "Kimi CLI", Driver::Acp, &["kimi", "acp"], "Run `kimi` in a terminal and sign in."),
     ("goose", "Goose", Driver::Acp, &["goose", "acp"], "Run `goose configure` in a terminal."),
     ("auggie", "Auggie", Driver::Acp, &["auggie", "--acp"], "Run `auggie login` in a terminal."),
@@ -94,6 +96,7 @@ const BUILTIN: &[(&str, &str, Driver, &[&str], &str)] = &[
     ("omp", "OMP", Driver::Acp, &["omp", "acp"], "Run `omp` in a terminal and sign in."),
     ("hermes", "Hermes Agent", Driver::Acp, &["hermes", "acp"], "Run `hermes model` in a terminal."),
     ("antigravity-acp", "Google Antigravity", Driver::Acp, &["agy", "acp"], "Run `agy acp --login` in a terminal."),
+    ("jcode", "Jcode", Driver::Acp, &["jcode", "acp"], "Run `jcode login` in a terminal."),
 ];
 
 fn builtins() -> Vec<ProviderSpec> {
@@ -107,6 +110,7 @@ fn builtins() -> Vec<ProviderSpec> {
             managed_cli: None,
             args: cmd[1..].iter().map(|a| (*a).to_owned()).collect(),
             additional_args_len: 0,
+            service: None,
             env: Vec::new(),
             login_hint: (*hint).into(),
             source: AgentSource::Builtin,
@@ -193,10 +197,26 @@ impl ProviderSpec {
         Ok(resolved)
     }
 
-    fn resolve_for_launch_base(mut self, cwd: &Path, strip_ambient_tokens: bool) -> Self {
+    fn resolve_for_launch_base(self, cwd: &Path, strip_ambient_tokens: bool) -> Self {
+        self.resolve_launch(cwd, strip_ambient_tokens, true)
+    }
+
+    /// Without `pick_newest`, a bare command is looked up on `PATH` without comparing the
+    /// installs' versions: enough to know whether it starts, and spawns nothing.
+    fn resolve_launch(mut self, cwd: &Path, strip_ambient_tokens: bool, pick_newest: bool) -> Self {
+        for (_, value) in &mut self.env {
+            *value = expand_home(value);
+        }
         if let Some(program) = self.managed_cli.take() {
             self.command = program;
-        } else if self.driver != Driver::Acp {
+        } else if self.driver == Driver::Codex && self.command == "codex" {
+            let dirs = codex_install_dirs(&self.env, cwd);
+            if pick_newest {
+                self.command = crate::native::newest_install_in(&self.command, dirs);
+            } else if let Some(program) = crate::native::first_install_in(&self.command, dirs) {
+                self.command = program.to_string_lossy().into_owned();
+            }
+        } else if pick_newest && self.driver != Driver::Acp {
             self.command = crate::native::newest_install(&self.command);
         }
         if is_copilot_provider(self.base_id()) {
@@ -211,9 +231,41 @@ impl ProviderSpec {
         self
     }
 
+    pub(crate) fn with_model_service(mut self) -> IdeResult<Self> {
+        if let Some(service) = self.service.take() {
+            crate::model_services::configure(&service, &mut self)?;
+        }
+        Ok(self)
+    }
+
+    pub(crate) fn prepare_node(self, cwd: &Path) -> IdeResult<Self> {
+        let mut this = self.with_model_service()?;
+        let mut program = PathBuf::from(&this.command);
+        crate::node_runtime::prepare(&this.name, &mut program, &mut this.args, &mut this.env, cwd)?;
+        if program != Path::new(&this.command) {
+            this.command = program.to_string_lossy().into_owned();
+        }
+        Ok(this)
+    }
+
     /// Resolves the executable, arguments, and environment to run this agent's interactive
     /// sign-in flow directly in an IDE PTY without shell quoting.
-    pub(crate) fn login_launch(&self, cwd: &Path, terminal_auth_args: Option<&[String]>) -> Option<LoginLaunch> {
+    pub(crate) fn login_launch(&self, cwd: &Path, terminal_auth_args: Option<&[String]>) -> IdeResult<LoginLaunch> {
+        let mut launch = self.resolve_login(cwd, terminal_auth_args, true).ok_or_else(|| {
+            IdeError::unavailable(format!("{} cannot be signed in directly from OpenIDEA", self.name))
+        })?;
+        let mut env = launch.env.into_iter().collect();
+        crate::node_runtime::prepare(&self.name, &mut launch.program, &mut launch.args, &mut env, cwd)?;
+        launch.env = env.into_iter().collect();
+        Ok(launch)
+    }
+
+    fn resolve_login(
+        &self,
+        cwd: &Path,
+        terminal_auth_args: Option<&[String]>,
+        pick_newest: bool,
+    ) -> Option<LoginLaunch> {
         let search = ide_core::tool_path::search_path();
         let resolve_exe = |cmd: &str, env: &[(String, String)]| -> Option<PathBuf> {
             let spawned = ide_jsonrpc::resolve_spawn_program(cmd, env);
@@ -235,7 +287,7 @@ impl ProviderSpec {
             return Some(LoginLaunch {
                 program,
                 args: separate_args.iter().map(|s| (*s).to_owned()).collect(),
-                env: self.env.iter().cloned().collect(),
+                env: self.env.iter().map(|(name, value)| (name.clone(), expand_home(value))).collect(),
             });
         }
 
@@ -246,7 +298,7 @@ impl ProviderSpec {
                 .filter(|_| matches!(self.source, AgentSource::Registry { .. }))
                 .map(<[String]>::to_vec)
                 .or_else(|| builtin_login_args(&builtin))?;
-            let resolved = self.clone().resolve_for_launch_base(cwd, true);
+            let resolved = self.clone().resolve_launch(cwd, true, pick_newest);
             let program = resolve_exe(&resolved.command, &resolved.env)?;
             let mut env: BTreeMap<String, String> = resolved.env.into_iter().collect();
             if is_copilot_provider(self.base_id()) {
@@ -258,13 +310,64 @@ impl ProviderSpec {
         }
 
         let args = terminal_auth_args?.to_vec();
-        let resolved = self.clone().resolve_for_launch_base(cwd, true);
+        let resolved = self.clone().resolve_launch(cwd, true, pick_newest);
         let program = resolve_exe(&resolved.command, &resolved.env)?;
         Some(LoginLaunch { program, args, env: resolved.env.into_iter().collect() })
     }
 
     pub(crate) fn can_sign_in(&self, cwd: &Path, terminal_auth_args: Option<&[String]>) -> bool {
-        self.login_launch(cwd, terminal_auth_args).is_some()
+        self.resolve_login(cwd, terminal_auth_args, false).is_some()
+    }
+
+    /// The installs Executable offers (`managed`: the copy OpenIDEA installed, whether or not
+    /// it is in use) and the executable used for sign-in.
+    pub(crate) fn executables(
+        &self,
+        managed: Option<PathBuf>,
+        cwd: &Path,
+        terminal_auth_args: Option<&[String]>,
+    ) -> AgentExecutables {
+        let login_program = self
+            .resolve_login(cwd, terminal_auth_args, true)
+            .map(|launch| launch.program.to_string_lossy().into_owned());
+        let Some(builtin) = builtin_spec(self.base_id()) else {
+            return AgentExecutables { installs: vec![], login_program };
+        };
+        // What an empty setting launches: the built-in command, through the managed install when there is one.
+        let mut auto = self.clone();
+        auto.command = builtin.command.clone();
+        auto.managed_cli = managed.as_deref().and_then(Path::to_str).map(str::to_owned);
+        let auto = auto.resolve_launch(cwd, false, true).command;
+        let real = |p: &Path| dunce::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+        let auto = real(Path::new(&auto));
+        let dirs = if builtin.driver == Driver::Codex {
+            codex_install_dirs(&self.env, cwd)
+        } else {
+            provider_search_dirs(&self.env)
+        };
+        let found = managed
+            .into_iter()
+            .map(|p| {
+                let version = crate::native::install_version(&p);
+                (p, version, true)
+            })
+            .chain(crate::native::installs_in(&builtin.command, dirs).into_iter().map(|(p, v)| (p, v, false)));
+        let mut seen = Vec::new();
+        let installs = found
+            .filter(|(p, ..)| {
+                let r = real(p);
+                let new = !seen.contains(&r);
+                seen.push(r);
+                new
+            })
+            .map(|(p, version, managed)| AgentExecutable {
+                auto: real(&p) == auto,
+                path: p.to_string_lossy().into_owned(),
+                version: version.map(|v| v.iter().map(u64::to_string).collect::<Vec<_>>().join(".")),
+                managed,
+            })
+            .collect();
+        AgentExecutables { installs, login_program }
     }
 }
 
@@ -560,6 +663,39 @@ fn render_login_hint(spec: &ProviderSpec, program: &Path, on_path: Option<&Path>
     }
 }
 
+/// The directories a bare agent command is looked up in: the agent's own `PATH` (from its
+/// environment), then the IDE's search path.
+fn provider_search_dirs(env: &[(String, String)]) -> Vec<PathBuf> {
+    let own =
+        env.iter().find(|(k, _)| k.eq_ignore_ascii_case("PATH")).map(|(_, v)| std::ffi::OsString::from(expand_home(v)));
+    let search = ide_core::tool_path::search_path();
+    own.iter().chain(std::iter::once(&search)).flat_map(std::env::split_paths).collect()
+}
+
+fn codex_install_dirs(env: &[(String, String)], cwd: &Path) -> Vec<PathBuf> {
+    let home = env
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case("CODEX_HOME"))
+        .map(|(_, value)| expand_home(value).into())
+        .or_else(|| ide_core::process::host_var_os_in(cwd, "CODEX_HOME"))
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| crate::home_dir().map(|home| home.join(".codex")));
+    let mut dirs: Vec<_> = provider_search_dirs(env)
+        .into_iter()
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .map(|dir| cwd.join(dir))
+        .collect();
+    // Codex updates this selection independently of the CLI on PATH.
+    let executable = if cfg!(windows) { "codex.exe" } else { "codex" };
+    if let Some(bin) = home.map(|home| cwd.join(home).join("packages/app-server-daemon/current/bin"))
+        && is_executable(&bin.join(executable))
+    {
+        dirs.push(bin);
+    }
+    dirs
+}
+
 pub(crate) fn render_shell_command<'a>(
     program: &Path,
     args: impl IntoIterator<Item = &'a str>,
@@ -615,7 +751,7 @@ fn registry_uses_separate_binary(id: &str) -> bool {
     id == "antigravity-acp"
 }
 
-fn uses_package_runner(command: &str) -> bool {
+pub(crate) fn uses_package_runner(command: &str) -> bool {
     matches!(command, "npx" | "bunx" | "uvx")
 }
 
@@ -623,8 +759,19 @@ fn allows_additional_args(builtin: &ProviderSpec, driver: Driver) -> bool {
     builtin.driver == Driver::Acp && driver == Driver::Acp && !uses_package_runner(&builtin.command)
 }
 
-/// Public launch metadata, keeping the built-in defaults separate from agent-file overrides.
+/// [`describe_with_login`] without a project or terminal sign-in arguments.
+#[cfg(test)]
 pub(crate) fn describe(spec: &ProviderSpec) -> AgentProvider {
+    describe_with_login(spec, Path::new("."), None)
+}
+
+/// Public launch metadata, keeping the built-in defaults separate from agent-file overrides;
+/// whether it can sign in is resolved for `cwd` and the terminal sign-in arguments.
+pub(crate) fn describe_with_login(
+    spec: &ProviderSpec,
+    cwd: &Path,
+    terminal_auth_args: Option<&[String]>,
+) -> AgentProvider {
     let builtin = builtin_spec(&spec.id);
     let reason = if matches!(spec.source, AgentSource::Registry { .. }) {
         Some(AgentCommandReadOnlyReason::Registry)
@@ -655,9 +802,13 @@ pub(crate) fn describe(spec: &ProviderSpec) -> AgentProvider {
         command_overridden: builtin.as_ref().is_some_and(|b| b.command != spec.command),
         command_editable: reason.is_none(),
         command_read_only_reason: reason,
-        installed: installed_with_env(spec.executable(), &spec.env),
+        installed: if spec.driver == Driver::Codex && spec.executable() == "codex" {
+            crate::native::first_install_in("codex", codex_install_dirs(&spec.env, cwd)).is_some()
+        } else {
+            installed_with_env(spec.executable(), &spec.env)
+        },
         cli_install_command: None,
-        can_sign_in: spec.can_sign_in(Path::new("."), None),
+        can_sign_in: spec.can_sign_in(cwd, terminal_auth_args),
         can_check_cli_update: spec.source == AgentSource::Builtin && crate::cli_update::package(&spec.id).is_some(),
         base: spec.base.clone(),
         can_duplicate: builtin.is_some(),
@@ -883,6 +1034,11 @@ pub(crate) fn remove_custom(custom_dir: &Path, secrets: Option<&dyn EnvSecrets>,
         CustomAgent::read(&file).map_err(|_| IdeError::not_found(format!("there is no custom agent '{id}'")))?;
     if agent.registry.is_some() {
         return Err(IdeError::invalid(format!("{id} is installed from the ACP Registry; uninstall it there")));
+    }
+    if agent.base.is_some()
+        && let Some(store) = secrets
+    {
+        crate::model_services::detach(store, id)?;
     }
     match std::fs::remove_file(&file) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
@@ -1139,6 +1295,7 @@ pub(crate) fn load(custom_dir: Option<&Path>, secrets: Option<&dyn EnvSecrets>) 
             managed_cli: None,
             args: agent.args,
             additional_args_len: 0,
+            service: None,
             env,
             login_hint: "Sign in with the agent's own command line first.".into(),
             source,
@@ -1190,6 +1347,7 @@ pub(crate) fn load(custom_dir: Option<&Path>, secrets: Option<&dyn EnvSecrets>) 
                 managed_cli: None,
                 args,
                 additional_args_len: 0,
+                service: None,
                 env: agent.env.into_iter().collect(),
                 login_hint,
                 source: AgentSource::Custom,
@@ -1199,6 +1357,21 @@ pub(crate) fn load(custom_dir: Option<&Path>, secrets: Option<&dyn EnvSecrets>) 
         );
     }
     specs
+}
+
+/// `value` with a leading `~` (alone or before a path separator) replaced by the user's home,
+/// as a shell does for `NAME=~/path`.
+pub(crate) fn expand_home(value: &str) -> String {
+    let rest = match value.strip_prefix('~') {
+        Some("") => "",
+        Some(rest) if rest.starts_with('/') || rest.starts_with('\\') => &rest[1..],
+        _ => return value.to_owned(),
+    };
+    match crate::home_dir() {
+        Some(home) if rest.is_empty() => home.to_string_lossy().into_owned(),
+        Some(home) => home.join(rest).to_string_lossy().into_owned(),
+        None => value.to_owned(),
+    }
 }
 
 /// Whether `command` resolves to an executable (a path, or a name on [`ide_core::tool_path::search_path`]).
@@ -1235,6 +1408,39 @@ fn is_executable(p: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn node_agent_login_reports_an_unsatisfied_engine_before_starting() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+
+        let temp = tempfile::tempdir().unwrap();
+        let bin = temp.path().join("bin");
+        let package = temp.path().join("lib/node_modules/@qoder-ai/qodercli");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::create_dir_all(&package).unwrap();
+        std::fs::write(
+            package.join("package.json"),
+            r#"{"name":"@qoder-ai/qodercli","bin":{"qodercli":"cli.js"},"engines":{"node":">=999999"}}"#,
+        )
+        .unwrap();
+        let entry = package.join("cli.js");
+        std::fs::write(&entry, "#!/usr/bin/env node\n").unwrap();
+        symlink(&entry, bin.join("qodercli")).unwrap();
+        std::fs::write(bin.join("node"), "#!/bin/sh\necho v16.20.2\n").unwrap();
+        for executable in [entry, bin.join("node")] {
+            std::fs::set_permissions(executable, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        std::fs::write(
+            temp.path().join("qoder.toml"),
+            format!("name = 'Qoder'\ncommand = 'qodercli'\n[env]\nPATH = {:?}\n", bin.to_str().unwrap()),
+        )
+        .unwrap();
+
+        let error = crate::login_launch_without_project(Some(temp.path()), None, temp.path(), "qoder").unwrap_err();
+        assert_eq!(error.kind, ide_core::error::ErrorKind::Unavailable);
+        assert!(error.message.contains("Qoder needs Node.js >=999999, found 16.20.2 on PATH"), "{error}");
+    }
     use serde_json::json;
 
     #[test]
@@ -1285,7 +1491,7 @@ mod tests {
         assert_eq!(reg.source, AgentSource::Registry { version: "1.5.2".into(), update: None });
         assert_eq!(reg.login_hint, "Sign in with the agent's own command line first.");
         assert_eq!(describe(&reg).login_hint.as_deref(), Some("Sign in with the agent's own command line first."));
-        assert!(reg.login_launch(dir.path(), None).is_none());
+        assert!(reg.login_launch(dir.path(), None).is_err());
         let terminal_launch = reg.login_launch(dir.path(), Some(&["--login".into()])).unwrap();
         assert_eq!(terminal_launch.program, bin);
         assert_eq!(terminal_launch.args, ["--login"]);
@@ -1379,7 +1585,7 @@ mod tests {
     }
 
     #[test]
-    fn login_commands_quote_shell_metacharacters_and_keep_arguments() {
+    fn login_programs_quote_shell_metacharacters_and_keep_arguments() {
         let cursor = builtin_spec("cursor").unwrap();
         assert_eq!(
             render_login_hint(&cursor, Path::new("/agent's tools/$cli"), None, false),
@@ -1417,7 +1623,7 @@ mod tests {
     }
 
     #[test]
-    fn terminal_login_commands_quote_the_binary_and_each_argument() {
+    fn terminal_login_programs_quote_the_binary_and_each_argument() {
         for (windows, expected) in [
             (false, "'/agent'\\''s tools/$cli' auth login --account 'user name' 'a'\\''b' '$token' ''"),
             (true, "& '/agent''s tools/$cli' auth login --account 'user name' 'a''b' '$token' ''"),
@@ -1456,6 +1662,40 @@ mod tests {
             describe(&spec).login_hint.as_deref(),
             Some("Run `'/registry path/dist-package/cursor-agent' login` in a terminal.")
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn codex_auto_launch_compares_daemon_and_path_installations() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let cli = dir.path().join("cli/codex");
+        let home = "codex:home";
+        let daemon = dir.path().join(home).join("packages/app-server-daemon/current/bin/codex");
+        for (program, version) in [(&cli, "1000.0.0"), (&daemon, "1000.1.0")] {
+            std::fs::create_dir_all(program.parent().unwrap()).unwrap();
+            std::fs::write(program, format!("#!/bin/sh\necho codex-cli {version}\n")).unwrap();
+            std::fs::set_permissions(program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let mut spec = builtin_spec("codex").unwrap();
+        spec.env = vec![("CODEX_HOME".into(), home.into()), ("PATH".into(), "cli".into())];
+        let launch = spec.clone().resolve_for_launch(dir.path());
+        assert_eq!(Path::new(&launch.command), daemon);
+        assert_eq!(launch.args, ["app-server"]);
+        assert!(
+            spec.executables(None, dir.path(), None)
+                .installs
+                .iter()
+                .any(|install| install.auto && Path::new(&install.path) == daemon)
+        );
+
+        let mut pinned = spec.clone();
+        pinned.command = cli.to_string_lossy().into_owned();
+        assert_eq!(Path::new(&pinned.resolve_for_launch(dir.path()).command), cli);
+
+        std::fs::remove_file(daemon).unwrap();
+        assert_eq!(Path::new(&spec.resolve_for_launch(dir.path()).command), cli);
     }
 
     #[test]
@@ -1645,6 +1885,20 @@ mod tests {
         spec.env.push((COPILOT_GITHUB_ACCOUNT_ENV.into(), "alice-work".into()));
         let resolved = spec.resolve_for_launch(Path::new("."));
         assert!(resolved.env.iter().all(|(name, _)| name != COPILOT_GITHUB_ACCOUNT_ENV));
+    }
+
+    #[test]
+    fn a_leading_tilde_in_the_environment_is_the_home_folder() {
+        let home = crate::home_dir().unwrap();
+        let mut spec = builtin_spec("claude").unwrap();
+        for (name, value) in [("A", "~/.claude-work"), ("B", "~"), ("C", "a~/b"), ("D", "~user/x"), ("E", "/abs")] {
+            spec.env.push((name.into(), value.into()));
+        }
+        let resolved = spec.resolve_for_launch(Path::new("."));
+        let value = |name: &str| resolved.env.iter().find(|(n, _)| n == name).map(|(_, v)| v.clone()).unwrap();
+        assert_eq!(value("A"), home.join(".claude-work").to_string_lossy());
+        assert_eq!(value("B"), home.to_string_lossy());
+        assert_eq!((value("C"), value("D"), value("E")), ("a~/b".into(), "~user/x".into(), "/abs".into()));
     }
 
     #[test]
@@ -1840,6 +2094,42 @@ mod tests {
     }
 
     #[test]
+    fn model_services_survive_reload_without_changing_legacy_launch_settings() {
+        let dir = tempfile::tempdir().unwrap();
+        let secrets = MemorySecrets::default();
+        let s = Some(&secrets as &dyn EnvSecrets);
+        set_builtin_env(dir.path(), s, "claude", BTreeMap::from([("ANTHROPIC_MODEL".into(), "old".into())])).unwrap();
+        let copy = CustomAgentInput {
+            base: Some("claude".into()),
+            command: String::new(),
+            args: Vec::new(),
+            ..custom_input("work")
+        };
+        save_custom(dir.path(), s, &copy).unwrap();
+        let load_specs = || {
+            let mut specs = load(Some(dir.path()), s);
+            crate::model_services::attach(&secrets, &mut specs);
+            specs
+        };
+        let original = load_specs();
+        assert!(original.iter().all(|spec| spec.service.is_none()));
+        secrets.set("model-services/v1", &serde_json::json!({
+            "revision":"old","services":[{"id":"service","name":"My service","protocol":"anthropic",
+            "baseUrl":"https://example.org","model":"new","agents":["claude","work"],"apiKey":"test-only","hasKey":true}]
+        }).to_string()).unwrap();
+        let specs = load_specs();
+        for spec in specs.iter().filter(|spec| spec.base_id() == "claude") {
+            assert_eq!(spec.env, original.iter().find(|other| other.id == spec.id).unwrap().env);
+            let launch = spec.clone().with_model_service().unwrap();
+            assert!(launch.env.contains(&("ANTHROPIC_MODEL".into(), "new".into())));
+            assert!(launch.env.contains(&("ANTHROPIC_API_KEY".into(), "test-only".into())));
+        }
+        remove_custom(dir.path(), s, "work").unwrap();
+        save_custom(dir.path(), s, &copy).unwrap();
+        assert!(load_specs().iter().find(|spec| spec.id == "work").unwrap().service.is_none());
+    }
+
+    #[test]
     fn environment_values_go_to_the_secrets_and_the_files_keep_the_names() {
         let dir = tempfile::tempdir().unwrap();
         let secrets = MemorySecrets::default();
@@ -1995,6 +2285,52 @@ github.com
         assert_eq!(launch.env.get("COPILOT_GITHUB_TOKEN").map(String::as_str), Some(""));
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn executables_offer_the_managed_install_and_each_one_on_path() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let write = |path: &Path, version: &str| {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, format!("#!/bin/sh\necho {version}\n")).unwrap();
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        };
+        let managed = dir.path().join("managed/bin/claude");
+        let (old, new) = (dir.path().join("old/claude"), dir.path().join("new/claude"));
+        write(&managed, "3.0.1");
+        write(&old, "1.0.0");
+        write(&new, "2.0.0");
+        let path = std::env::join_paths([old.parent().unwrap(), new.parent().unwrap()]).unwrap();
+        let mut spec = builtin_spec("claude").unwrap();
+        spec.managed_cli = Some(managed.to_string_lossy().into_owned());
+        spec.env = vec![
+            ("PATH".into(), path.to_string_lossy().into_owned()),
+            ("CLAUDE_CONFIG_DIR".into(), "/home/me/.claude 4".into()),
+        ];
+        let found = spec.executables(Some(managed.clone()), dir.path(), None);
+        let ours: Vec<_> = found
+            .installs
+            .iter()
+            .filter(|i| i.path.starts_with(&*dir.path().to_string_lossy()))
+            .map(|i| (i.path.as_str(), i.version.as_deref(), i.managed, i.auto))
+            .collect();
+        let s = |p: &Path| p.to_string_lossy().into_owned();
+        let (managed_s, old_s, new_s) = (s(&managed), s(&old), s(&new));
+        assert_eq!(
+            ours,
+            [
+                (managed_s.as_str(), Some("3.0.1"), true, true),
+                (old_s.as_str(), Some("1.0.0"), false, false),
+                (new_s.as_str(), Some("2.0.0"), false, false),
+            ]
+        );
+        assert_eq!(found.login_program.as_deref(), Some(managed_s.as_str()));
+        let serialized = serde_json::to_string(&found).unwrap();
+        assert!(!serialized.contains("CLAUDE_CONFIG_DIR"));
+        assert!(!serialized.contains("/home/me/.claude 4"));
+    }
+
     fn write_agent(dir: &Path, id: &str, text: &str) {
         std::fs::write(dir.join(format!("{id}.toml")), text).unwrap();
     }
@@ -2142,6 +2478,24 @@ github.com
         assert_eq!(launch.program, bin);
         assert!(launch.args.is_empty());
         assert_eq!(launch.env.get("CLAUDE_CONFIG_DIR").map(String::as_str), Some("/home/me/.claude-work"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn describe_with_login_uses_terminal_auth_arguments() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let bin = dir.path().join("mine");
+        std::fs::write(&bin, "#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mut input = custom_input("mine");
+        input.command = bin.to_string_lossy().into_owned();
+        input.args = Vec::new();
+        save_custom(dir.path(), None, &input).unwrap();
+        let spec = spec_of(dir.path(), "mine").unwrap();
+        assert!(!describe(&spec).can_sign_in);
+        assert!(describe_with_login(&spec, dir.path(), Some(&["login".to_owned()])).can_sign_in);
     }
 
     #[test]

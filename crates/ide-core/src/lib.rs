@@ -24,6 +24,7 @@ pub mod network_path;
 pub mod output_encoding;
 pub mod output_rate;
 pub mod platform;
+pub mod private_temp;
 pub mod process;
 pub mod project_dir;
 pub mod project_env;
@@ -39,6 +40,7 @@ pub mod tool_path;
 pub mod updates;
 pub mod utf8;
 pub mod version_managers;
+pub mod web_server_settings;
 pub mod workflow_settings;
 pub mod wsl;
 

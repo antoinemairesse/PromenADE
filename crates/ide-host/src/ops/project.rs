@@ -1,10 +1,11 @@
-use crate::{Host, Project};
+use crate::{Host, OpenedProject, Project};
 use ide_command::command;
 use ide_core::settings::Settings;
 use ide_core::{IdeEvent, IdeResult, RequestId, TaskId};
-use ide_workspace::settings::SettingsScope;
+use ide_workspace::settings::{SettingsScope, SettingsWarning};
 use serde::{Deserialize, Serialize};
 use specta::Type;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -24,10 +25,37 @@ pub struct ProjectInfo {
     pub unity: Option<ide_workspace::unity::UnityProjectInfo>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unreal: Option<ide_workspace::unreal::UnrealProjectInfo>,
+    /// Previous and new keys of the drafts carried by this open request.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub carried_untitled: Option<BTreeMap<String, String>>,
+}
+
+#[derive(Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct LightEditInfo {
+    settings: Settings,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    carried_untitled: Option<BTreeMap<String, String>>,
+}
+
+impl From<OpenedProject> for LightEditInfo {
+    fn from(opened: OpenedProject) -> Self {
+        Self { settings: opened.project.settings.effective(), carried_untitled: opened.carried_untitled }
+    }
+}
+
+/// The name File › Rename Project… stored in the settings of the project at `root`, read from its
+/// own settings file alone (no merge or validation: this runs for window titles).
+fn own_name(root: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(ide_core::project_dir::path(root, "settings.toml")).ok()?;
+    let value: toml::Value = toml::from_str(&text).ok()?;
+    let name = value.get("general")?.get("projectName")?.as_str()?.trim();
+    (!name.is_empty()).then(|| name.to_owned())
 }
 
 pub fn info(project: &Project) -> ProjectInfo {
-    let settings = project.settings.effective();
+    // What plugins contribute stays out of what the window shows and writes back.
+    let settings = project.settings.own();
     let custom = settings.general.project_name.trim();
     let primary = if custom.is_empty() {
         project.root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
@@ -39,7 +67,7 @@ pub fn info(project: &Project) -> ProjectInfo {
         trusted: project.is_trusted(),
         display_name: workspace
             .as_ref()
-            .map(|w| w.display_name(&project.root, &primary))
+            .map(|w| w.display_name(&project.root, &primary, own_name))
             .unwrap_or_else(|| primary.clone()),
         name: workspace.as_ref().filter(|w| w.is_container(&project.root)).map(|w| w.name.clone()).unwrap_or(primary),
         is_git: !project.repos.read().is_empty(),
@@ -48,19 +76,29 @@ pub fn info(project: &Project) -> ProjectInfo {
         workspace,
         unity: ide_workspace::unity::detect(&project.root),
         unreal: ide_workspace::unreal::detect(&project.root),
+        carried_untitled: None,
     }
+}
+
+pub fn opened_info(opened: OpenedProject) -> ProjectInfo {
+    let mut info = info(&opened.project);
+    info.carried_untitled = opened.carried_untitled;
+    info
 }
 
 /// Opens `path` in `window` (off the async workers: it touches the disk).
 pub async fn open(host: &Arc<Host>, window: &str, path: &Path) -> IdeResult<Arc<Project>> {
+    Ok(open_with_untitled(host, window, path).await?.project)
+}
+
+pub(crate) async fn open_with_untitled(host: &Arc<Host>, window: &str, path: &Path) -> IdeResult<OpenedProject> {
     let (h, window, path) = (host.clone(), window.to_owned(), path.to_path_buf());
-    host.blocking(move || h.open_project(&window, &path)).await
+    host.blocking(move || h.open_project_with_untitled(&window, &path)).await
 }
 
 #[command(trust = always, desktop_body = async)]
 pub async fn open_project(host: &Arc<Host>, window: &str, path: PathBuf) -> IdeResult<ProjectInfo> {
-    let project = open(host, window, &path).await?;
-    Ok(info(&project))
+    Ok(opened_info(open_with_untitled(host, window, &path).await?))
 }
 
 /// The project open in this window (a settings window: its parent's), if any.
@@ -69,25 +107,34 @@ pub fn project_current(host: &Host, window: &str) -> Option<ProjectInfo> {
     host.project(window).ok().filter(|p| !p.light).map(|p| info(&p))
 }
 
+/// Whether another window (a desktop window, a paired phone) shows this window's project too:
+/// leaving it then stops none of its processes or agent tasks.
+#[command(trust = always)]
+pub fn project_shared(host: &Host, window: &str) -> bool {
+    let owner = host.owner_window(window);
+    host.project(window).is_ok_and(|p| p.views.windows().iter().any(|w| w != owner))
+}
+
 #[command(trust = always, desktop_body = spawn)]
 pub fn close_project(host: &Host, window: &str) {
     host.close_project(window);
 }
 
-/// Effective settings for the window's project, or global settings without one.
+/// Effective settings for the window's project, or global settings without one. What plugins
+/// contribute (`project-structure.set`) is left out: the Settings dialog writes from these.
 #[command(trust = always, desktop_body = sync)]
 pub fn settings_get(host: &Host, window: &str) -> Settings {
-    host.with_proxy_password(match host.project(window) {
-        Ok(p) => p.settings.effective(),
+    host.with_settings_sync_password(host.with_proxy_password(match host.project(window) {
+        Ok(p) => p.settings.own(),
         Err(_) => host.global_settings.effective(),
-    })
+    }))
 }
 
 /// Defaults plus the global layer, without any project's values: what new
 /// projects (and projects without their own value) get.
 #[command(trust = always)]
 pub fn settings_get_global(host: &Host) -> Settings {
-    host.with_proxy_password(host.global_settings.effective())
+    host.with_settings_sync_password(host.with_proxy_password(host.global_settings.effective()))
 }
 
 /// Read the same host-wide value for the close dialog and the idle timer: another project's
@@ -97,6 +144,18 @@ pub async fn remote_idle_timeout_minutes(host: &Arc<Host>) -> IdeResult<u16> {
     let h = host.clone();
     host.blocking(move || Ok(h.global_settings.layer(SettingsScope::Global).remote_development.idle_timeout_minutes))
         .await
+}
+
+/// Claim the warnings for this window, once per settings file across all windows of this host.
+#[command(trust = always)]
+pub fn settings_take_warnings(host: &Host, window: &str) -> IdeResult<Vec<SettingsWarning>> {
+    let mut warnings = match host.project(window) {
+        Ok(p) => p.settings.warnings(),
+        Err(_) => host.global_settings.warnings(),
+    };
+    let mut seen = host.warned_settings_files.lock();
+    warnings.retain(|warning| seen.insert(warning.file.clone()));
+    Ok(warnings)
 }
 
 /// The removed built-in theme id a settings file of this window still names, if any:
@@ -171,6 +230,8 @@ pub struct WorkspaceMember {
     pub structure: ide_core::settings::ProjectStructureSettings,
     /// Roots detected from its build files.
     pub detected: Vec<ide_workspace::SourceFolder>,
+    /// The name File › Rename Project… gave it, if any (else its folder name is shown).
+    pub name: Option<String>,
 }
 
 /// The workspace projects outside the window's project folder, for Mark Directory as there.
@@ -183,10 +244,15 @@ pub fn project_workspace_members(host: &Host, window: &str) -> IdeResult<Vec<Wor
     Ok(project
         .attached_roots()
         .into_iter()
-        .map(|root| WorkspaceMember {
-            structure: project.settings.for_project(&root).layer(SettingsScope::Project).project_structure,
-            detected: ide_workspace::roots::detect(&root),
-            root: root.into(),
+        .map(|root| {
+            let settings = project.settings.for_project(&root).layer(SettingsScope::Project);
+            let name = settings.general.project_name.trim();
+            WorkspaceMember {
+                name: (!name.is_empty()).then(|| name.to_owned()),
+                structure: settings.project_structure,
+                detected: ide_workspace::roots::detect(&root),
+                root: root.into(),
+            }
         })
         .collect())
 }
@@ -223,6 +289,7 @@ pub fn project_workspace_member_set(
                 p.settings.reload();
                 p.sink.emit(IdeEvent::SettingsChanged { key: key.clone() });
             }
+            p.invalidate_scans();
             p.refresh_index_scope();
             p.sink.emit(IdeEvent::ProjectRootsChanged { root: p.root.clone().into() });
         }
@@ -240,6 +307,12 @@ pub fn cancel_request(host: &Host, id: RequestId) {
 #[command(trust = always)]
 pub fn cancel_task(id: TaskId) -> bool {
     ide_core::task::cancel(id)
+}
+
+/// Snapshot of running host-level background tasks for newly opened windows.
+#[command(trust = always)]
+pub fn active_tasks(host: &Host) -> Vec<crate::clone::ActiveTask> {
+    host.active_tasks()
 }
 
 #[command(trust = always)]
@@ -279,8 +352,60 @@ pub fn save_workspace(host: &Host, window: &str, name: &str, paths: Vec<std::pat
         let workspace = ide_workspace::workspace::Workspace::save(&project.root, name, paths, false)?;
         keep_attachment_private(&project.root, &workspace)?;
     }
+    project.invalidate_scans();
     refresh_workspace(&project);
     Ok(info(&project))
+}
+
+fn create_workspace(
+    host: &Host,
+    path: &Path,
+    name: &str,
+    projects: Vec<PathBuf>,
+    replace: bool,
+) -> IdeResult<WorkspaceCreated> {
+    // `save` reports a relative location; looking it up here would use the working directory.
+    let root = if path.is_absolute() && path.exists() { Some(dunce::canonicalize(path)?) } else { None };
+    // A window opening the folder meanwhile is seen below, or opens what is written here.
+    let opening = root.as_ref().map(|root| host.opening(&format!("root:{}", root.display())));
+    let _opening = opening.as_ref().map(|lock| lock.lock());
+    let existing = root.as_deref().map(existing_workspace).transpose()?.flatten();
+    if let (Some(root), Some(workspace)) = (&root, &existing) {
+        let open = !host.windows_for_root(root).is_empty();
+        if open || !replace {
+            return Ok(WorkspaceCreated::Exists { root: root.clone().into(), workspace: workspace.clone(), open });
+        }
+        // Its folder may already be trusted, so the projects it gains are checked here.
+        for project in projects.iter().filter(|p| !workspace.projects.contains(p)) {
+            require_attachment_trust(host, project)?;
+        }
+    }
+    ide_workspace::workspace::Workspace::save(path, name, projects, existing.is_none())?;
+    let root = dunce::canonicalize(path)?;
+    // An agent or a phone can have it loaded without a window, or an agent's call be loading it.
+    host.mcp_background.wait_for_open();
+    for project in host.projects().iter().filter(|p| p.root == root) {
+        project.invalidate_scans();
+        refresh_workspace(project);
+    }
+    Ok(WorkspaceCreated::Created(root.into()))
+}
+
+/// The workspace stored in folder `root`. A project with attached projects, or a workspace file
+/// that cannot be read, is an error: neither may be replaced.
+fn existing_workspace(root: &Path) -> IdeResult<Option<ide_workspace::workspace::Workspace>> {
+    let file = root.join(ide_workspace::workspace::FILE);
+    let workspace = ide_workspace::workspace::Workspace::load(root).map_err(|mut e| {
+        e.message =
+            format!("Cannot read the workspace file {}. Choose another location. {}", file.display(), e.message);
+        e
+    })?;
+    if workspace.as_ref().is_some_and(|w| !w.is_container(root)) {
+        return Err(ide_core::IdeError::invalid(
+            "This folder is a project with attached projects. Choose another location for the workspace.",
+        ));
+    }
+    Ok(workspace)
 }
 
 fn require_attachment_trust(host: &Host, path: &Path) -> IdeResult<()> {
@@ -388,8 +513,11 @@ pub fn set_settings(
     // A LightEdit window has no project layer: its values are global.
     let project_scope = matches!(scope, SettingsScope::Project) && current.as_ref().is_some_and(|p| !p.light);
     let is_proxy = key == "proxy" || key.starts_with("proxy.");
-    let Some(mut value) = host.take_proxy_password(key, value)? else {
+    let Some(value) = host.take_proxy_password(key, value)? else {
         host.apply_proxy();
+        return Ok(SettingsApplied { settings: settings_get(host, window), project_scope, roots_changed: None });
+    };
+    let Some(mut value) = host.take_settings_sync_password(key, value)? else {
         return Ok(SettingsApplied { settings: settings_get(host, window), project_scope, roots_changed: None });
     };
     // One canonical spelling per linked POM, including a project outside the opened root.
@@ -403,6 +531,15 @@ pub fn set_settings(
             value = serde_json::json!(ide_build::maven::normalize_linked_poms(&project.root, &poms));
         }
     }
+    // Each project's selected Android build variants before the write: a global value changes only
+    // the projects that don't override it.
+    let variants_before: Vec<(std::path::PathBuf, std::collections::BTreeMap<String, String>)> =
+        if crate::android_env::affects_setting(key, "languages.android.buildVariants") {
+            let projects = if project_scope { current.iter().cloned().collect() } else { host.projects() };
+            projects.iter().map(|p| (p.root.clone(), p.settings.effective().languages.android.build_variants)).collect()
+        } else {
+            Vec::new()
+        };
     let settings = match &current {
         Some(p) if project_scope => p.settings.set(scope, key, value)?,
         Some(p) => {
@@ -412,7 +549,7 @@ pub fn set_settings(
         None => host.global_settings.set(SettingsScope::Global, key, value)?,
     };
     if let Some(p) = &current {
-        p.documents.set_file_defaults(ide_workspace::FileDefaults::from_settings(&settings, Some(&p.root)));
+        p.documents.set_settings_defaults(ide_workspace::FileDefaults::from_settings(&settings, Some(&p.root)));
     }
     // A global value reaches every other open project too.
     if !project_scope {
@@ -423,10 +560,13 @@ pub fn set_settings(
             let effective = project.settings.reload();
             project
                 .documents
-                .set_file_defaults(ide_workspace::FileDefaults::from_settings(&effective, Some(&project.root)));
+                .set_settings_defaults(ide_workspace::FileDefaults::from_settings(&effective, Some(&project.root)));
         }
     }
     let affected = || if project_scope { current.iter().cloned().collect() } else { host.projects() };
+    for project in affected() {
+        project.invalidate_scans();
+    }
     if key == "editor" || key == "editor.encodings" || key == "editor.encodings.nativeToAscii" {
         let affected = affected();
         host.runtime.spawn_blocking(move || {
@@ -481,6 +621,23 @@ pub fn set_settings(
             host.runtime.spawn(async move { crate::xcode_env::apply_and_restart(&project).await });
         }
     }
+    // A trusted project's Android SDK reaches its children through the project environment; a new
+    // build variant changes the source sets kotlin-lsp / jdtls import.
+    if crate::android_env::is_sdk_key(key) || !variants_before.is_empty() {
+        for project in affected() {
+            let before = variants_before.iter().find(|(root, _)| *root == project.root).map(|(_, v)| v.clone());
+            let key = key.to_owned();
+            host.runtime.spawn(async move {
+                let changed = before.is_some_and(|before| {
+                    let after = project.settings.reload().languages.android.build_variants;
+                    crate::android_env::variants_changed(&key, Some(&before), &after)
+                });
+                if crate::android_env::apply(&project) || changed {
+                    crate::android_env::restart_servers(&project).await;
+                }
+            });
+        }
+    }
     // `flutter daemon` and DevTools run on the Flutter SDK; the next request starts DevTools again.
     if ["languages", "languages.flutter", "languages.flutter.sdk"].contains(&key) {
         for project in affected() {
@@ -516,6 +673,9 @@ pub fn set_settings(
         || key.starts_with("editor.codeStyle.")
         || key == "editor.inlay"
         || key.starts_with("editor.inlay.")
+        // The project encoding is java-analyzer's `encoding`.
+        || key == "editor.encodings"
+        || key == "editor.encodings.project"
         || key == "inspections"
         || key.starts_with("inspections.")
         || key == "files"
@@ -527,6 +687,8 @@ pub fn set_settings(
     let toolchain = ["languages", "tools", "languageServers", "projectStructure"]
         .iter()
         .any(|k| key == *k || key.starts_with(&format!("{k}.")));
+    // Changing the UI language restarts running language servers so they re-initialize with the new locale.
+    let appearance_locale = key == "appearance" || key == "appearance.locale";
     // A run target chosen as the Python interpreter (or changed) needs a snapshot of its libraries.
     if ["languages", "languages.python", "languages.python.interpreter", "runTargets"].contains(&key) {
         for project in affected() {
@@ -534,9 +696,11 @@ pub fn set_settings(
         }
     }
     // Code style only reaches servers as settings (e.g. jdtls' formatter profile); builds don't depend on it.
-    if code_style || toolchain {
+    if code_style || toolchain || appearance_locale {
         for project in affected() {
-            if toolchain && let Some(bridge) = &project.kotlin_bridge {
+            if (toolchain || appearance_locale)
+                && let Some(bridge) = &project.kotlin_bridge
+            {
                 bridge.schedule();
             }
             let lsp = project.lsp.clone();
@@ -545,28 +709,65 @@ pub fn set_settings(
     }
     let roots_changed = key == "projectStructure"
         || key.starts_with("projectStructure.")
+        || "languages.java.maven.autoDiscover".starts_with(key)
         || "languages.java.maven.unlinkedProjects".starts_with(key)
         || "languages.java.maven.linkedProjects".starts_with(key)
-        || "languages.java.gradle.linkedProjects".starts_with(key);
+        || "languages.java.gradle.linkedProjects".starts_with(key)
+        // The selected Android build variants decide which source sets are roots.
+        || crate::android_env::affects_setting(key, "languages.android.buildVariants")
+        // The linked sbt builds decide the index scope and the watchers.
+        || "languages.sbt.linkedProjects".starts_with(key);
     // Content roots and excludes (files.exclude, ignored names, excluded folders) reach the
     // index and the watchers without reopening the project (the rescan runs in the background).
     if roots_changed || key == "files" || key.starts_with("files.") {
-        let mut affected = affected();
-        // A workspace open in another window may hold this project: its excluded folders apply there.
-        if roots_changed
-            && project_scope
-            && let Some(own) = &current
-        {
-            affected.extend(host.projects().into_iter().filter(|p| p.member_excludes.read().contains_key(&own.root)));
-        }
+        let affected = affected();
+        // A workspace open in another window may hold this project: its excluded folders apply there,
+        // and that window hears of it only through this event (as when a member is attached).
+        let holders: Vec<_> = match &current {
+            Some(own) if roots_changed && project_scope => {
+                host.projects().into_iter().filter(|p| p.member_excludes.read().contains_key(&own.root)).collect()
+            }
+            _ => Vec::new(),
+        };
+        // A global value reaches every project, and no project's settings_set answer reports it.
+        let notify = roots_changed && !project_scope;
         host.runtime.spawn_blocking(move || {
             for project in affected {
                 project.refresh_index_scope();
+                if notify {
+                    project.sink.emit(IdeEvent::ProjectRootsChanged { root: project.root.clone().into() });
+                }
+            }
+            for project in holders {
+                project.invalidate_scans();
+                project.refresh_index_scope();
+                project.sink.emit(IdeEvent::ProjectRootsChanged { root: project.root.clone().into() });
             }
         });
     }
     let roots_changed = current.as_ref().filter(|_| roots_changed && project_scope).map(|p| p.root.clone().into());
-    Ok(SettingsApplied { settings: host.with_proxy_password(settings), project_scope, roots_changed })
+    let settings = current.as_ref().map_or(settings, |p| p.settings.own());
+    Ok(SettingsApplied {
+        settings: host.with_settings_sync_password(host.with_proxy_password(settings)),
+        project_scope,
+        roots_changed,
+    })
+}
+
+/// Applies a changed Project Structure no settings file holds (what plugins contribute) as
+/// `settings_set` applies `projectStructure`: language servers, index scope, the windows' roots.
+pub(crate) fn apply_contributed_structure(host: &Host, project: &Arc<Project>) {
+    project.invalidate_scans();
+    if let Some(bridge) = &project.kotlin_bridge {
+        bridge.schedule();
+    }
+    let lsp = project.lsp.clone();
+    host.runtime.spawn(async move { lsp.reconfigure().await });
+    let project = project.clone();
+    host.runtime.spawn_blocking(move || {
+        project.refresh_index_scope();
+        project.sink.emit(IdeEvent::ProjectRootsChanged { root: project.root.clone().into() });
+    });
 }
 
 /// Reads the GitHub CLI (`gh`) keyring accounts and which account applies to `window`'s project.
@@ -612,8 +813,76 @@ pub async fn gh_set_project_account(
     .await
 }
 
+/// The projects in `folders` (Build tool files, solutions, Cargo / Go / Node manifests…), for the
+/// workspace dialog's Add Projects. On the host the window's commands run on, so a remote window
+/// lists the remote machine's folders. Cancel with `cancel_request(request)`.
+#[command(trust = always)]
+pub async fn workspace_discover_projects(
+    host: &Host,
+    request: RequestId,
+    folders: Vec<PathBuf>,
+) -> IdeResult<ide_workspace::project_discovery::ProjectDiscovery> {
+    let cancel = host.begin_request(request);
+    let result = host.blocking(move || ide_workspace::project_discovery::discover(folders, &cancel)).await;
+    host.end_request(request);
+    result
+}
+
+/// How New Workspace… ended.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(untagged)]
+pub enum WorkspaceCreated {
+    /// `workspace` is already stored there and was left as it is. `open`: a window has it, so it
+    /// cannot be replaced.
+    Exists { root: ide_core::IpcPath, workspace: ide_workspace::workspace::Workspace, open: bool },
+    /// Keep the path result understood by older remote clients and returned by older hosts.
+    Created(ide_core::IpcPath),
+}
+
+/// New Workspace…: writes a workspace of `projects` named `name` at `path`. One that is already
+/// there is reported; with `replace` it gets the new name and projects unless a window has it.
+#[command(trust = always)]
+pub async fn workspace_create(
+    host: &Arc<Host>,
+    path: PathBuf,
+    name: String,
+    projects: Vec<PathBuf>,
+    replace: Option<bool>,
+) -> IdeResult<WorkspaceCreated> {
+    let h = host.clone();
+    host.blocking(move || {
+        let result = create_workspace(&h, &path, &name, projects, replace.unwrap_or(false))?;
+        // Clients that omit the argument expect an error for an existing workspace.
+        if replace.is_none() && matches!(result, WorkspaceCreated::Exists { .. }) {
+            return Err(ide_core::IdeError::invalid("This folder already contains a workspace"));
+        }
+        Ok(result)
+    })
+    .await
+}
+
+/// Manage Workspace: renames the window's workspace and sets its projects.
+#[command(trust = always, desktop_body = async)]
+pub async fn workspace_update(
+    host: &Arc<Host>,
+    window: &str,
+    name: String,
+    projects: Vec<PathBuf>,
+) -> IdeResult<ProjectInfo> {
+    let (h, window) = (host.clone(), window.to_owned());
+    host.blocking(move || save_workspace(&h, &window, &name, projects)).await
+}
+
+/// Attaches the trusted folder `path` to the window's project as a workspace member.
+#[command(trust = always, desktop_body = async)]
+pub async fn workspace_attach(host: &Arc<Host>, window: &str, path: PathBuf) -> IdeResult<ide_core::IpcPath> {
+    let (h, window) = (host.clone(), window.to_owned());
+    host.blocking(move || attach_workspace(&h, &window, &path)).await
+}
+
 ide_command::domain!(
     project:
+    active_tasks,
     cancel_request,
     cancel_task,
     close_project,
@@ -622,6 +891,7 @@ ide_command::domain!(
     open_project,
     project_current,
     project_roots,
+    project_shared,
     project_trust_list,
     project_trust_remove_location,
     project_trust_set,
@@ -633,4 +903,36 @@ ide_command::domain!(
     settings_get_global,
     settings_removed_theme,
     settings_set,
+    settings_take_warnings,
+    workspace_attach,
+    workspace_create,
+    workspace_discover_projects,
+    workspace_update,
 );
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn settings_warnings_are_claimed_once_across_windows() {
+        let tmp = tempfile::tempdir().unwrap();
+        let config = crate::HostConfig::for_test(tmp.path());
+        std::fs::create_dir_all(&config.config_dir).unwrap();
+        std::fs::write(config.config_dir.join("settings.toml"), "terminal.maxFps = 30").unwrap();
+        let host = Arc::new(Host::new(config));
+        assert_eq!(settings_take_warnings(&host, "main").unwrap().len(), 1);
+        assert!(settings_take_warnings(&host, "other").unwrap().is_empty());
+        for name in ["one", "two"] {
+            let root = tmp.path().join(name);
+            std::fs::create_dir_all(root.join(".openidea")).unwrap();
+            std::fs::write(root.join(".openidea/settings.toml"), "editor.tabSize = false").unwrap();
+            open_project(&host, "main", root).await.unwrap();
+            let warnings = settings_take_warnings(&host, "main").unwrap();
+            assert_eq!(warnings.len(), 1);
+            assert_eq!(warnings[0].scope, SettingsScope::Project);
+            assert!(settings_take_warnings(&host, "main").unwrap().is_empty());
+            close_project(&host, "main");
+        }
+    }
+}

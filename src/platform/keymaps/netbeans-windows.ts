@@ -12,6 +12,8 @@
 import { intellijWindows } from "./intellij-windows";
 
 export const netbeansWindows: Record<string, string[]> = {
+  "editor.copyPathWithLineNumber": [],
+  "editor.copyAbsolutePathWithLineNumber": [],
   ...intellijWindows,
   "code.commentLine": ["Ctrl+/", "Ctrl+Shift+C"],
   "code.completion": ["Ctrl+Space", "Ctrl+\\"],
@@ -19,6 +21,7 @@ export const netbeansWindows: Record<string, string[]> = {
   "code.extendSelection": ["Alt+Shift+."],
   "code.optimizeImports": ["Ctrl+Shift+I"],
   "code.reformat": ["Alt+Shift+F"],
+  "vcs.reformatCommitMessage": ["Alt+Shift+F"],
   "code.shrinkSelection": ["Alt+Shift+,"],
   "code.smartTypeCompletion": ["Ctrl+Shift+Space", "Ctrl+Shift+\\"],
   "db.deleteRows": ["Alt+Delete"],
@@ -79,6 +82,7 @@ export const netbeansWindows: Record<string, string[]> = {
   "navigate.gotoBookmark3": [],
   "code.expressionTypeInfo": [],
   "vcs.shelveSilently": [],
+  "navigate.methodHierarchy": [],
   "code.quickDefinition": [],
   "editor.increaseFontSizeAll": [],
   "editor.decreaseFontSizeAll": [],

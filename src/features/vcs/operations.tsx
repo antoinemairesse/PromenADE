@@ -4,7 +4,7 @@ import { commitKey, commitRepo, type RepoCommit } from "./multiRoot";
  * cherry-pick or revert, and the Git Log commit actions (Cherry-Pick, Revert
  * Commit, Reset Current Branch to Here, New Tag, Compare with Local).
  */
-import { useEffect, useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useState, type RefObject } from "react";
 import type {
   ApplyCommitOptions,
   ChangedFile,
@@ -18,9 +18,10 @@ import { executeAction } from "@/platform/actions";
 import { call, commands, IpcError, isCancelled, isTauri, nextRequestId } from "@/platform/ipc";
 import { useProject } from "@/platform/project";
 import { workflowSettings } from "@/platform/workflowSettings";
-import { Button, Checkbox, Dialog, Icon, Input, Radio, Select, Spinner, T, Toolbar } from "@/ui";
+import { Button, Checkbox, Dialog, Icon, Input, Radio, Select, Spinner, T, Toolbar, type MenuItem } from "@/ui";
 import { useFilePresentation } from "@/ui/filePresentation";
 import { notifications } from "@/workbench/contributions";
+import type { RevisionComparison } from "@/workbench/gitActions";
 import { ask } from "@/workbench/messages";
 import { diffInput, openVcsDiff, vcsDiffInFront, type DiffData, type DiffSide } from "./diffInput";
 import { confirmDialog, openDialog, promptText } from "./dialogs";
@@ -53,6 +54,7 @@ import {
   repoOf,
   selectRepo,
   useVcs,
+  vcsKindOf,
 } from "./store";
 import styles from "./common.module.css";
 import resetStyles from "./ResetDialog.module.css";
@@ -1062,6 +1064,14 @@ export function showCompareRevisions(from: string, to: string, fromLabel = from,
   showComparison({ rev: from, label: fromLabel }, { rev: to, label: toLabel }, undefined, repo);
 }
 
+/** A plugin's comparison of two commits (`views.open-revision-comparison`), opened like Compare Versions. */
+export function openGitRevisionComparison({ repository, left, right, leftLabel, rightLabel }: RevisionComparison) {
+  const repo = ipcPath(repository);
+  if (!useVcs.getState().roots.includes(repo) || vcsKindOf(repo) !== "git")
+    throw new Error(tx("Could not open comparison"));
+  showCompareRevisions(left, right, leftLabel ?? short(left), rightLabel ?? short(right), repo);
+}
+
 export function showPathComparison(paths: string[], rev: string, repositories: string[] | null) {
   showComparison({ rev, label: rev }, null, { paths, repositories });
 }
@@ -1171,7 +1181,9 @@ export function ChangesBetweenDialog({
   swapped = false,
   onSelect,
   onFiles,
+  diffRoot,
   listOnly = false,
+  fileMenu,
 }: {
   from: Revision;
   to: Revision | null;
@@ -1190,8 +1202,10 @@ export function ChangesBetweenDialog({
   onSelect?: (file: ComparisonFile | null) => void;
   /** Reports the comparison's files in tree order (the Compare tool window's Swap Sides). */
   onFiles?: (files: readonly ComparisonFile[]) => void;
+  diffRoot?: RefObject<Element | null>;
   /** Files only, each diff opening in the editor (the Compare tool window's narrow sidebar). */
   listOnly?: boolean;
+  fileMenu?: (file: ComparisonFile, diff: () => DiffData) => MenuItem[];
 }) {
   const [repo] = useState(() => repositories?.[0] ?? (givenRepo === undefined ? currentRepo() : givenRepo));
   const [root] = useState(() => repo ?? currentRepoRoot());
@@ -1350,6 +1364,7 @@ export function ChangesBetweenDialog({
       ) : null}
       {files && files.length > 0 ? (
         <ComparisonTree
+          diffRoot={diffRoot}
           tree={tree}
           current={current}
           onSelect={setCurrent}
@@ -1357,9 +1372,12 @@ export function ChangesBetweenDialog({
           renderFileIcon={listOnly && !to ? renderWorktreeFileIcon : undefined}
           getColor={(f) => KIND_COLOR[f.kind === "untracked" ? "added" : f.kind]}
           ariaLabel="Changed files"
+          // In its own window the tree is where keyboard focus starts.
+          autoFocus={native}
           inlineDiff={!listOnly}
           openOnActivate={listOnly}
           onShowDiff={showFileDiff}
+          fileMenu={fileMenu}
           renderDetails={(n) =>
             n.file ? (
               <>
@@ -1377,13 +1395,7 @@ export function ChangesBetweenDialog({
   );
   if (native) {
     const diffButton = (
-      <Button
-        variant={listOnly ? "primary" : "ghost"}
-        size={listOnly ? "normal" : "small"}
-        icon={listOnly ? undefined : "diff"}
-        disabled={!current}
-        onClick={showDiff}
-      >
+      <Button variant="ghost" size="small" icon="diff" disabled={!current} onClick={showDiff}>
         Show Diff
       </Button>
     );
@@ -1400,10 +1412,11 @@ export function ChangesBetweenDialog({
           </Toolbar>
         )}
         <div className={styles.comparisonWindowBody}>{contents}</div>
-        <div className={styles.comparisonWindowFooter}>
-          <Button onClick={onClose}>Close</Button>
-          {listOnly && diffButton}
-        </div>
+        {!listOnly && (
+          <div className={styles.comparisonWindowFooter}>
+            <Button onClick={onClose}>Close</Button>
+          </div>
+        )}
       </div>
     );
   }

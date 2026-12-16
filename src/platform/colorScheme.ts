@@ -9,7 +9,16 @@
  */
 import tokensCss from "@/styles/tokens.css?raw";
 import type { CustomColorSchemes, TextAttributesOverride } from "./editorSettings";
-import { BUILTIN_THEMES, isBuiltinTheme, themeKind, type BuiltinThemeId } from "./themes";
+import {
+  BUILTIN_THEMES,
+  contributedScheme,
+  isBuiltinTheme,
+  schemeGroups,
+  themeKind,
+  useContributedSchemes,
+  type BuiltinThemeId,
+  type ContributedScheme,
+} from "./themes";
 
 export type SchemeId = BuiltinThemeId;
 
@@ -196,6 +205,7 @@ const BASE_ATTRIBUTES: readonly AttributeDef[] = [
   syn("invalid", "Bad character", ["General", "Errors and Warnings"], "invalid"),
   syn("todo", "TODO defaults", ["General", "Code"], "todo"),
   { id: "inlineValue", name: "Inline debugger values", path: ["Debugger"], fg: "--syn-inline-value" },
+  { id: "executionPoint", name: "Execution point", path: ["Debugger"], bg: "--bg-debug-line" },
   { id: "breakpointLine", name: "Breakpoint line", path: ["Debugger"], bg: "--bg-breakpoint-line" },
 
   // Console / terminal: IDEA's Console Colors (background + 16 ANSI). `--ansi-*` is mirrored
@@ -308,9 +318,9 @@ const BASE_ATTRIBUTES: readonly AttributeDef[] = [
   },
 
   // Color Scheme › Diff & Merge: IDEA's DiffColors attributes (the four change types) and
-  // the DIFF_SEPARATOR_WAVE color key. The change types paint the diff line strips (`--diff-*`)
-  // and their overview-lane markers (`--diff-*-stripe`); the wave is the separator drawn where
-  // IDEA folds an unchanged fragment. Names/keys mirror DiffColorsPageFactory + DiffBundle.
+  // the DIFF_SEPARATOR_WAVE color key. The change types paint the diff and merge line strips
+  // (`--diff-*`) and their overview-lane markers (`--diff-*-stripe`); the wave is the separator
+  // drawn where IDEA folds an unchanged fragment. Names/keys mirror DiffColorsPageFactory + DiffBundle.
   {
     id: "diffChanged",
     name: "Changed lines › Changed",
@@ -319,10 +329,10 @@ const BASE_ATTRIBUTES: readonly AttributeDef[] = [
     stripe: "--diff-modified-stripe",
   },
   {
-    // IDEA's DIFF_CONFLICT carries only ERROR_STRIPE_COLOR (no line strip of its own).
     id: "diffConflict",
     name: "Changed lines › Conflict",
     path: ["Diff & Merge"],
+    bg: "--diff-conflict",
     stripe: "--diff-conflict-stripe",
   },
   {
@@ -382,6 +392,8 @@ const BASE_ATTRIBUTES: readonly AttributeDef[] = [
   syn("docCommentTag", "Comments › Doc comment › Tag", [LD], "doc-comment-tag"),
   syn("docCommentTagValue", "Comments › Doc comment › Tag value", [LD], "doc-comment-tag-value"),
   { ...syn("docCommentMarkup", "Comments › Doc comment › Markup", [LD], "doc-markup"), bg: "--syn-doc-markup-bg" },
+  // The line beside a rendered doc comment (IDEA's DOC_COMMENT_GUIDE).
+  { id: "docCommentGuide", name: "Comments › Doc comment › Guide", path: [LD], fg: "--border-doc-comment-guide" },
   syn("metadata", "Metadata", [LD], "decorator"),
   syn("operator", "Braces and Operators", [LD], "punct"),
   syn("markupTag", "Markup › Tag", [LD], "tag"),
@@ -455,12 +467,13 @@ const SCHEME_LANGUAGES = {
   julia: "Julia",
   kotlin: "Kotlin",
   php: "PHP",
+  rust: "Rust",
 } as const;
 /** Languages that scope their overrides into a per-language editor block; Python ships its own attributes. */
 const SCHEME_LANGUAGE_SCOPES = { ...SCHEME_LANGUAGES, python: "Python" } as const;
 /** `data-language` of the editors a page styles, where they are not the page's own name. */
 const SCHEME_EDITORS: Record<string, readonly string[]> = {
-  [JS]: ["JavaScript", "JSX", "TypeScript", "TSX", "Angular TypeScript"],
+  [JS]: ["JavaScript", "JSX", "TypeScript", "TSX", "Angular TypeScript", "Svelte"],
   "C/C++": ["C", "C++"],
 };
 
@@ -492,6 +505,13 @@ export const ATTRIBUTES: readonly AttributeDef[] = [
   {
     ...syn("javascript.globalFunction", "Identifiers › Global function", [JS], "global-function", {
       inherit: "function",
+    }),
+    language: JS,
+  },
+  // WebStorm's Exported variable: a module variable that is imported or exported.
+  {
+    ...syn("javascript.exportedVariable", "Identifiers › Exported variable", [JS], "javascript-exported-variable", {
+      inherit: "identifier",
     }),
     language: JS,
   },
@@ -547,6 +567,35 @@ export const ATTRIBUTES: readonly AttributeDef[] = [
     }),
     language: "C#",
   },
+  // Rider colours the control-flow keywords (`if`, `return`, `throw`, …) apart from other keywords.
+  {
+    ...syn("csharp.controlFlowKeyword", "Keyword › Control flow keyword", ["C#"], "csharp-control-flow", {
+      inherit: "keyword",
+    }),
+    language: "C#",
+  },
+  // IntelliJ's Java › Reassigned local variable / parameter: underlined, otherwise the variable's own style.
+  ...(
+    [
+      ["reassignedLocal", "Variables › Reassigned local variable", "java-reassigned-local", "variable"],
+      ["reassignedParameter", "Parameters › Reassigned parameter", "java-reassigned-parameter", "param"],
+    ] as const
+  ).map(([id, name, token, inherit]) => ({
+    ...syn(`java.${id}`, name, ["Java"], token, { inherit, defaultEffect: "underline" }),
+    language: "Java",
+  })),
+  // RustRover's own Rust keys: unset, each keeps the colour the generic mapping gives it.
+  ...(
+    [
+      ["rust.macro", "Functions › Macro", "rust-macro", "decorator"],
+      ["rust.self", "Parameters › Self parameter", "rust-self", "keyword"],
+      ["rust.enum", "Types › Enum", "rust-enum", "type"],
+      ["rust.enumVariant", "Types › Enum variant", "rust-enum-variant", "constant"],
+      ["rust.trait", "Types › Trait", "rust-trait", "type"],
+      ["rust.typeParameter", "Types › Type parameter", "rust-type-parameter", "type"],
+      ["rust.lifetime", "Lifetime", "rust-lifetime", "decorator"],
+    ] as const
+  ).map(([id, name, token, inherit]) => ({ ...syn(id, name, ["Rust"], token, { inherit }), language: "Rust" })),
   // IntelliJ's Java › Class Fields: unset, each keeps the Language Defaults instance / static field style.
   ...(
     [
@@ -580,6 +629,21 @@ export const ATTRIBUTES: readonly AttributeDef[] = [
     ...syn(`php.${id}`, name!, ["PHP"], token!, id === "staticField" ? { defaultItalic: true } : {}),
     language: "PHP",
   })),
+  // PHP-specific roles inherit the broader role until the scheme distinguishes them.
+  ...(
+    [
+      ["namedArgument", "Identifiers › Named argument", "php-named-argument", "param"],
+      ["this", "Identifiers › $this", "php-this", "param"],
+      ["promotedProperty", "Identifiers › Promoted property", "php-promoted-property", "param"],
+      ["enumCase", "Classes › Enum case", "php-enum-case", "constant"],
+      ["classConstant", "Identifiers › Class constant", "php-class-constant", "constant"],
+      ["cast", "Braces and Operators › Cast", "php-cast", "builtin-type"],
+      ["attributeBracket", "Attributes › Attribute brackets", "php-attribute-bracket", "decorator"],
+    ] as const
+  ).map(([id, name, token, inherit]) => ({
+    ...syn(`php.${id}`, name, ["PHP"], token, { inherit, defaultItalic: inherit === "constant" }),
+    language: "PHP",
+  })),
 ];
 
 // --- scheme base values ------------------------------------------------------
@@ -590,12 +654,16 @@ const SCHEME_VARS = new Set<string>([
   // Font style of token-less attributes (`overrideDeclarations` writes them for custom schemes too).
   ...ATTRIBUTES.flatMap((a) => {
     const base = a.fg ?? a.effect;
-    return !a.token && a.fontStyle && base ? [`${base}-bold`, `${base}-italic`, `${a.effect ?? base}-effect`] : [];
+    return !a.token && a.fontStyle && base
+      ? [`${base}-bold`, `${base}-italic`, `${a.effect ?? base}-effect`, `${a.effect ?? base}-effect-thickness`]
+      : [];
   }),
   "--syn-comment-style",
   "--syn-doc-comment-tag-effect",
   "--editor-error-decoration",
+  "--editor-error-decoration-thickness",
   "--editor-warning-decoration",
+  "--editor-warning-decoration-thickness",
   "--editor-warning-background",
   "--border-gutter",
   "--border-indent-guide-active",
@@ -603,9 +671,20 @@ const SCHEME_VARS = new Set<string>([
   "--bg-editor-inline",
   "--fg-completion-match",
   "--fg-search-match",
+  // The Find in Files preview's match colour (IntelliJ's SEARCH_RESULT_ATTRIBUTES), on the scheme's text.
+  "--bg-search-result",
   "--matched-brace-weight",
   "--bg-matched-tag",
 ]);
+
+/**
+ * Whether a theme's tokens paint the editor: the variables a colour scheme declares (`--syn-*`
+ * and the attribute variables). A theme contributing only interface colours has no scheme to offer.
+ */
+export function isEditorPalette(tokens: Record<string, string> | undefined): boolean {
+  if (!tokens) return false;
+  return Object.keys(tokens).some((name) => name.startsWith("--syn-") || SCHEME_VARS.has(name));
+}
 
 type Vars = Map<string, string>;
 
@@ -657,10 +736,17 @@ function splitSelectors(list: string): string[] {
   return out;
 }
 
+/** One probe for every red-green match. A fresh document per selector piled up detached documents. */
+let redGreenProbe: HTMLElement | undefined;
+
 /** Whether a `[data-red-green]` rule of tokens.css applies to a window showing built-in scheme `id`. */
 function redGreenApplies(id: SchemeId, selector: string): boolean {
   if (!selector.includes("[data-red-green]") || typeof document === "undefined") return false;
-  const root = document.implementation.createHTMLDocument("").documentElement;
+  const root = (redGreenProbe ??= document.implementation.createHTMLDocument("").documentElement);
+  root.removeAttribute("data-theme");
+  root.removeAttribute("data-red-green");
+  root.removeAttribute("data-contrast");
+  root.removeAttribute("data-color-theme");
   root.dataset.theme = themeKind(id);
   root.dataset.redGreen = "";
   if (id === "dark-hc") root.dataset.contrast = "high";
@@ -752,7 +838,7 @@ function pythonFallbacks(
   declared: Iterable<string>,
 ): Array<[string, string]> {
   const builtin = isBuiltinTheme(id);
-  const base = builtin ? id : (customs[id]?.parent ?? "light");
+  const base = builtin ? id : (contributedScheme(id)?.kind ?? customs[id]?.parent ?? "light");
   const tokens = declaredSchemeTokens(base, source, redGreen && builtin);
   const set = new Set(declared);
   const out: Array<[string, string]> = [];
@@ -775,13 +861,16 @@ export function effectiveScheme(
   root: HTMLElement | null = typeof document !== "undefined" ? document.documentElement : null,
   customs: CustomColorSchemes = {},
 ): string {
-  if (isBuiltinTheme(setting) || (setting && Object.hasOwn(customs, setting))) return setting;
+  if (setting && (isBuiltinTheme(setting) || Object.hasOwn(customs, setting) || contributedScheme(setting)))
+    return setting;
   return themeScheme(root);
 }
 
-/** Light or dark: a built-in scheme's theme kind, a custom scheme's parent (null: unknown). */
+/** Light or dark: a built-in scheme's theme kind, a custom scheme's parent, a theme plugin's theme kind (null: unknown). */
 export function schemeKind(id: string | undefined, customs: CustomColorSchemes = {}): "light" | "dark" | null {
   if (isBuiltinTheme(id)) return themeKind(id);
+  const palette = contributedScheme(id);
+  if (palette) return palette.kind;
   return (id && customSchemes(customs)[id]?.parent) || null;
 }
 
@@ -815,10 +904,243 @@ export function boldWeight(bold: boolean): string {
 
 export const EFFECT_CSS: Record<string, (c: string) => string> = {
   underline: (c) => `underline ${c}`,
+  boldUnderline: (c) => `underline ${c}`,
+  boldDotted: (c) => `underline dotted ${c}`,
   wave: (c) => `underline wavy ${c}`,
   strikeout: (c) => `line-through ${c}`,
   none: () => "none",
 };
+
+type LanguageAttributes = Record<string, TextAttributesOverride>;
+
+const plain = { bold: false, italic: false };
+
+/** Rider's C# colours (its Rider Islands Dark / Rider Light schemes: DEFAULT_* and ReSharper keys). */
+function riderCsharp(c: {
+  keyword: string;
+  text: string;
+  member: string;
+  method: string;
+  type: string;
+  valueType: string;
+  number: string;
+  string: string;
+  escape: string;
+  comment: string;
+  docTag: string;
+  predefined: string;
+}): LanguageAttributes {
+  const attrs: LanguageAttributes = {
+    keyword: { foreground: c.keyword, ...plain },
+    literalKeyword: { foreground: c.keyword, ...plain },
+    identifier: { foreground: c.text, ...plain },
+    parameter: { foreground: c.text, ...plain },
+    globalVariable: { foreground: c.text, ...plain },
+    operator: { foreground: c.text, ...plain },
+    packageReference: { foreground: c.type, ...plain },
+    className: { foreground: c.type, ...plain },
+    interface: { foreground: c.type, ...plain },
+    typeParameter: { foreground: c.type, ...plain },
+    metadata: { foreground: c.type, ...plain },
+    enum: { foreground: c.valueType, ...plain },
+    struct: { foreground: c.valueType, ...plain },
+    constant: { foreground: c.member, bold: true, italic: false },
+    field: { foreground: c.member, ...plain },
+    staticField: { foreground: c.member, ...plain },
+    functionDeclaration: { foreground: c.method, ...plain },
+    functionCall: { foreground: c.method, ...plain },
+    predefined: { foreground: c.predefined },
+    number: { foreground: c.number, ...plain },
+    string: { foreground: c.string, ...plain },
+    docCommentTagValue: { foreground: c.string },
+    escape: { foreground: c.escape, ...plain },
+    lineComment: { foreground: c.comment, bold: false, italic: true },
+    docComment: { foreground: c.comment, bold: false, italic: true },
+    docCommentTag: { foreground: c.docTag },
+    docCommentMarkup: { foreground: c.docTag },
+  };
+  return scopedTo("csharp", attrs);
+}
+
+const scopedTo = (language: string, attrs: LanguageAttributes): LanguageAttributes =>
+  Object.fromEntries(Object.entries(attrs).map(([id, value]) => [`${language}.${id}`, value]));
+
+/**
+ * RustRover's Rust colours: the Islands Dark / IntelliJ Light DEFAULT_* keys under its org.rust.*
+ * keys (RustDarcula and RustIslandsDark, the parent and own keys of Islands Dark / RustDefault).
+ * Complete, so an imported scheme's base (Rider's) leaves Rust editors as RustRover shows them.
+ */
+function rustRover(c: {
+  keyword: string;
+  text: string;
+  crate: string;
+  member: string;
+  function: string;
+  type: string;
+  number: string;
+  string: string;
+  escape: string;
+  comment: { foreground: string; italic: boolean };
+  docComment: string;
+  docTag: string;
+  docTagValue: string;
+  metadata: string;
+  macro: string;
+  self: string;
+  static: string;
+  enumVariant: string;
+  trait: string;
+  typeParameter: string;
+}): LanguageAttributes {
+  return scopedTo("rust", {
+    keyword: { foreground: c.keyword, ...plain },
+    literalKeyword: { foreground: c.keyword, ...plain },
+    predefinedType: { foreground: c.keyword, ...plain },
+    identifier: { foreground: c.text, ...plain },
+    parameter: { foreground: c.text, ...plain },
+    globalVariable: { foreground: c.text, ...plain },
+    operator: { foreground: c.text, ...plain },
+    packageReference: { foreground: c.crate, ...plain },
+    className: { foreground: c.type, ...plain },
+    constant: { foreground: c.member, bold: false, italic: true },
+    field: { foreground: c.member, ...plain },
+    staticField: { foreground: c.static, ...plain },
+    functionDeclaration: { foreground: c.function, ...plain },
+    functionCall: { foreground: c.function, ...plain },
+    number: { foreground: c.number, ...plain },
+    string: { foreground: c.string, ...plain },
+    escape: { foreground: c.escape, ...plain },
+    lineComment: { ...c.comment, bold: false },
+    docComment: { foreground: c.docComment, bold: false, italic: true },
+    docCommentTag: { foreground: c.docTag },
+    docCommentTagValue: { foreground: c.docTagValue },
+    docCommentMarkup: { foreground: c.docTag },
+    metadata: { foreground: c.metadata, ...plain },
+    macro: { foreground: c.macro, ...plain },
+    self: { foreground: c.self, ...plain },
+    // Italic, unlike Rider's C# enums and structs: RustRover's own default for enums and their variants.
+    enum: { foreground: c.type, bold: false, italic: true },
+    enumVariant: { foreground: c.enumVariant, bold: false, italic: true },
+    trait: { foreground: c.trait, ...plain },
+    typeParameter: { foreground: c.typeParameter, ...plain },
+    lifetime: { foreground: c.typeParameter, bold: false, italic: true },
+  });
+}
+
+/**
+ * The colours Rider gives C# and RustRover gives Rust in the built-in schemes: the defaults of those
+ * pages, scoped to that language's editors.
+ */
+const LANGUAGE_DEFAULTS: Partial<Record<string, LanguageAttributes>> = {
+  dark: {
+    ...riderCsharp({
+      keyword: "#6c95eb",
+      text: "#bdbdbd",
+      member: "#66c3cc",
+      method: "#39cc9b",
+      type: "#c191ff",
+      valueType: "#e1bfff",
+      number: "#ed94c0",
+      string: "#c9a26d",
+      escape: "#d688d4",
+      comment: "#85c46c",
+      docTag: "#487d34",
+      predefined: "#f0f0f0",
+    }),
+    ...rustRover({
+      keyword: "#cf8e6d",
+      text: "#bcbec4",
+      crate: "#8d91dc",
+      member: "#c77dbb",
+      function: "#56a8f5",
+      type: "#86985d",
+      number: "#2aacb8",
+      string: "#6aab73",
+      escape: "#cf8e6d",
+      comment: { foreground: "#7a7e85", italic: false },
+      docComment: "#5f826b",
+      docTag: "#67a37c",
+      docTagValue: "#abadb3",
+      metadata: "#b3ae60",
+      macro: "#4eade5",
+      self: "#d98eb3",
+      static: "#9876aa",
+      enumVariant: "#6da1ab",
+      trait: "#8d91dc",
+      typeParameter: "#20999d",
+    }),
+  },
+  light: {
+    ...riderCsharp({
+      keyword: "#0f54d6",
+      text: "#383838",
+      member: "#0093a1",
+      method: "#00855f",
+      type: "#6b2fba",
+      valueType: "#300073",
+      number: "#ab2f6b",
+      string: "#8c6c41",
+      escape: "#941290",
+      comment: "#248700",
+      docTag: "#8bc775",
+      predefined: "#000000",
+    }),
+    ...rustRover({
+      keyword: "#0033b3",
+      text: "#080808",
+      crate: "#835dda",
+      member: "#871094",
+      function: "#00627a",
+      type: "#a04908",
+      number: "#1750eb",
+      string: "#067d17",
+      escape: "#0037a6",
+      comment: { foreground: "#8c8c8c", italic: true },
+      docComment: "#8c8c8c",
+      docTag: "#8c8c8c",
+      docTagValue: "#3d3d3d",
+      metadata: "#9e880d",
+      macro: "#c27203",
+      self: "#1c5dfe",
+      static: "#871094",
+      enumVariant: "#0e7fc5",
+      trait: "#835dda",
+      typeParameter: "#007e8a",
+    }),
+  },
+};
+
+/**
+ * The language-scoped attributes a scheme brings before user overrides: the colours of the language's
+ * JetBrains IDE (Rider's C#, RustRover's Rust) for the scheme or, imported, its parent, under the
+ * imported scheme's own.
+ */
+export function schemeLanguageAttributes(
+  id: string,
+  customs: CustomColorSchemes = {},
+  useThemePalette = false,
+): LanguageAttributes | undefined {
+  const custom = customs[id];
+  // The red-green variant and followed plugin themes supply their own syntax palettes.
+  if (!custom) return useThemePalette ? undefined : LANGUAGE_DEFAULTS[id];
+  const defaults = LANGUAGE_DEFAULTS[custom.parent];
+  return defaults ? { ...defaults, ...custom.attributes } : custom.attributes;
+}
+
+/**
+ * The line weight of an effect, for `text-decoration-thickness`. WebKit before Safari 26.2 rejects a
+ * `text-decoration` shorthand that carries a thickness, so the weight travels in its own variable,
+ * `<effect variable>-thickness`, which every renderer of an effect reads after the shorthand.
+ */
+const EFFECT_THICKNESS: Record<string, string> = { boldUnderline: "2px", boldDotted: "2px" };
+
+/** An effect variable and its thickness. Both are always written: an `auto` resets a bold value set below. */
+function effectDeclarations(name: string, effect: string, color: string): Array<[string, string]> {
+  return [
+    [name, EFFECT_CSS[effect]?.(color) ?? "none"],
+    [`${name}-thickness`, EFFECT_THICKNESS[effect] ?? "auto"],
+  ];
+}
 
 /** Explicitly removes a scheme colour; unlike an unset field, this must survive as an override. */
 export const CLEAR_COLOR = "transparent";
@@ -850,9 +1172,8 @@ export function overrideDeclarations(
     if (attr.effect && (setOrCleared(o.effectColor) || o.effect)) {
       const style = o.effect ?? attr.defaultEffect ?? "wave";
       const color = setOrCleared(o.effectColor) ? o.effectColor! : `var(${attr.effect})`;
-      const decoration = EFFECT_CSS[style]?.(color) ?? "none";
-      if (attr.id === "error") out.push(["--editor-error-decoration", decoration]);
-      if (attr.id === "warning") out.push(["--editor-warning-decoration", decoration]);
+      if (attr.id === "error") out.push(...effectDeclarations("--editor-error-decoration", style, color));
+      if (attr.id === "warning") out.push(...effectDeclarations("--editor-warning-decoration", style, color));
     }
     if (attr.token) {
       const t = attr.token;
@@ -863,10 +1184,13 @@ export function overrideDeclarations(
       }
       if (setOrCleared(o.background)) out.push([`--syn-${t}-bg`, o.background]);
       if (o.effect)
-        out.push([
-          `--syn-${t}-effect`,
-          EFFECT_CSS[o.effect]?.(setOrCleared(o.effectColor) ? o.effectColor! : "currentColor") ?? "none",
-        ]);
+        out.push(
+          ...effectDeclarations(
+            `--syn-${t}-effect`,
+            o.effect,
+            setOrCleared(o.effectColor) ? o.effectColor! : "currentColor",
+          ),
+        );
     } else if (attr.fontStyle) {
       // Token-less attributes whose renderer applies font style (the Git blame segments)
       // carry it on `--<fg>-*`, mirroring the token scheme's `--syn-<token>-*` family.
@@ -875,12 +1199,13 @@ export function overrideDeclarations(
         if (o.bold !== undefined) out.push([`${base}-bold`, boldWeight(o.bold)]);
         if (o.italic !== undefined) out.push([`${base}-italic`, o.italic ? "italic" : "normal"]);
         if (o.effect)
-          out.push([
-            `${attr.effect ?? base}-effect`,
-            EFFECT_CSS[o.effect]?.(
+          out.push(
+            ...effectDeclarations(
+              `${attr.effect ?? base}-effect`,
+              o.effect,
               setOrCleared(o.effectColor) ? o.effectColor! : attr.effect ? `var(${attr.effect})` : "currentColor",
-            ) ?? "none",
-          ]);
+            ),
+          );
       }
     }
   }
@@ -916,15 +1241,44 @@ export function customSchemes(raw: unknown): CustomColorSchemes {
   return out;
 }
 
-export function listSchemes(customs: CustomColorSchemes = {}) {
-  return [...SCHEMES, ...Object.entries(customSchemes(customs)).map(([id, s]) => ({ id, name: s.name }))];
+export interface SchemeListItem {
+  id: string;
+  name: string;
+  /** A theme plugin's scheme: the contributing plugin, so a picker can group by it. */
+  pluginId?: string;
+  origin?: string;
+  kind?: "light" | "dark";
+}
+
+/**
+ * Every selectable scheme: the built-in ones, the imported ones, then the live theme plugins'
+ * (grouped by plugin).
+ */
+export function listSchemes(
+  customs: CustomColorSchemes = {},
+  contributed: readonly ContributedScheme[] = useContributedSchemes.getState().schemes,
+): SchemeListItem[] {
+  return [
+    ...SCHEMES,
+    ...Object.entries(customSchemes(customs)).map(([id, s]) => ({ id, name: s.name })),
+    ...schemeGroups(contributed).flatMap((group) =>
+      group.schemes.map((s) => ({
+        id: s.id,
+        name: s.label,
+        pluginId: group.pluginId,
+        origin: group.origin,
+        kind: s.kind,
+      })),
+    ),
+  ];
 }
 
 /**
  * A scheme's tokens with a custom scheme's attributes and then `overrides` applied; tokens that
  * tokens.css derives from an overridden one follow it unless they are overridden themselves. With
  * `redGreen`, a built-in scheme's red-green variant; a custom scheme keeps its parent's own colours.
- * `themeTokens` are those of a plugin theme the scheme follows, over the scheme's and under overrides.
+ * A theme plugin's scheme brings its theme's editor tokens over the built-in base, and those still
+ * show when the theme changes. `themeTokens` are those of a plugin theme the scheme follows.
  */
 export function resolvedSchemeTokens(
   id: string,
@@ -935,10 +1289,12 @@ export function resolvedSchemeTokens(
 ): Vars {
   const custom = customSchemes(customs)[id];
   const builtin = isBuiltinTheme(id);
-  const base = builtin ? id : (custom?.parent ?? "light");
-  // A plugin theme the scheme follows paints over the built-in one, as its stylesheet does in the editor.
+  const palette = builtin ? undefined : contributedScheme(id);
+  const base = builtin ? id : (palette?.kind ?? custom?.parent ?? "light");
+  // A plugin theme the scheme follows paints over the built-in one, as its stylesheet does in the editor;
+  // a theme plugin's own scheme does the same with its theme's editor tokens.
   const fixed: Vars = new Map([
-    ...Object.entries(themeTokens ?? {}),
+    ...Object.entries(palette?.tokens ?? themeTokens ?? {}),
     ...overrideDeclarations(custom?.attributes),
     ...overrideDeclarations(overrides),
   ]);
@@ -948,11 +1304,13 @@ export function resolvedSchemeTokens(
 const hexIn = (value: string | undefined): string | undefined =>
   value?.match(/#(?:[0-9a-f]{3}|[0-9a-f]{6})\b/i)?.[0]?.toLowerCase();
 
-const effectFromCss = (value: string | undefined): TextAttributesOverride["effect"] => {
+/** The effect a scheme's CSS draws; `thickness` is its `-thickness` companion, which tells a bold line apart. */
+const effectFromCss = (value: string | undefined, thickness?: string): TextAttributesOverride["effect"] => {
   if (!value) return undefined;
   if (/line-through/i.test(value)) return "strikeout";
   if (/wavy/i.test(value)) return "wave";
-  if (/underline/i.test(value)) return "underline";
+  if (/dotted/i.test(value)) return "boldDotted";
+  if (/underline/i.test(value)) return thickness && thickness !== "auto" ? "boldUnderline" : "underline";
   if (/none/i.test(value)) return "none";
   return undefined;
 };
@@ -975,7 +1333,9 @@ const italicFromCss = (value: string | undefined): boolean | undefined => {
  * An attribute's token, then the tokens it falls back to: its `inherit`, then that Language Defaults
  * attribute's own `inherit` (Java's Constant → Static field → Instance field).
  */
-export function inheritChain(attr: AttributeDef): string[] {
+export function inheritChain(attr: AttributeDef, suffix = ""): string[] {
+  // A doc comment has its own colours and effects but sits inside the block comment's font.
+  if (attr.token === "doc-comment" && (suffix === "-bold" || suffix === "-italic")) return ["doc-comment", "comment"];
   const chain = attr.token ? [attr.token] : [];
   for (let parent = attr.inherit; parent && !chain.includes(parent);) {
     chain.push(parent);
@@ -1002,10 +1362,31 @@ export function resolvedAttribute(
   const custom = customSchemes(customs)[id];
   const own = custom?.attributes[attr.id];
   // A language's attribute inherits the user's Language Defaults overrides (`lineComment`, …).
-  const vars = resolvedSchemeTokens(id, customs, redGreen, attr.language ? baseOverrides : undefined, themeTokens);
+  const inherited = attr.language
+    ? baseOverrides
+    : attr.id === "docComment" && baseOverrides?.lineComment
+      ? { lineComment: baseOverrides.lineComment }
+      : undefined;
+  const vars = resolvedSchemeTokens(id, customs, redGreen, inherited, themeTokens);
   if (attr.language) {
-    const scoped = overrideDeclarations(custom?.attributes, attr.language);
+    // Match the PHP editor's language-scoped aliases before applying its own overrides.
+    if (attr.language === "PHP") {
+      for (const role of ["variable", "function-call"]) {
+        const color = vars.get(`--syn-php-${role}`);
+        if (color) vars.set(`--syn-${role}`, color);
+      }
+    }
+    const scoped = overrideDeclarations(
+      schemeLanguageAttributes(id, customSchemes(customs), redGreen || !!themeTokens),
+      attr.language,
+    );
     for (const [key, value] of scoped) vars.set(key, value);
+    // Pending edits of the page's other attributes, so an inheriting attribute shows the parent
+    // colour the page shows; the attribute's own edit stays its value, not its base.
+    if (attr.inherit && baseOverrides) {
+      for (const [key, value] of overrideDeclarations(baseOverrides, attr.language))
+        if (key !== attr.fg && !key.startsWith(`${attr.fg}-`)) vars.set(key, value);
+    }
     if (attr.language === "Python")
       for (const [key, fallback] of pythonFallbacks(
         id,
@@ -1018,14 +1399,16 @@ export function resolvedAttribute(
 
   const token = attr.token;
   // An inheriting token's own value, else its parent's, and so on up the chain.
-  const chain = inheritChain(attr);
   const syn = (suffix: string) =>
-    chain.map((t) => vars.get(`--syn-${t}${suffix}`)).find((value) => value !== undefined);
+    inheritChain(attr, suffix)
+      .map((t) => vars.get(`--syn-${t}${suffix}`))
+      .find((value) => value !== undefined);
   const foreground = attr.fg ? (attr.inherit ? syn("") : vars.get(attr.fg)) : undefined;
   const background = attr.bg ? vars.get(attr.bg) : token ? syn("-bg") : undefined;
   const stripe = attr.stripe ? vars.get(attr.stripe) : undefined;
   const effectCss = attr.effect ? vars.get(attr.effect) : token ? syn("-effect") : undefined;
-  const effect = own?.effect ?? effectFromCss(effectCss) ?? attr.defaultEffect;
+  const effectThickness = !attr.effect && token ? syn("-effect-thickness") : undefined;
+  const effect = own?.effect ?? effectFromCss(effectCss, effectThickness) ?? attr.defaultEffect;
   const out: TextAttributesOverride = {};
   if (isHexColor(foreground)) out.foreground = foreground.toLowerCase();
   if (isHexColor(background)) out.background = background.toLowerCase();
@@ -1065,7 +1448,12 @@ export function resolvedAttribute(
 
 const SAFE = /^[^;{}<>]*$/;
 
-/** Stylesheet text for the chosen scheme and its overrides ("" when the theme's own is used unchanged). */
+/**
+ * Stylesheet text for the chosen scheme and its overrides: a `:root` block unless the theme's own colours are
+ * used unchanged, then a block per language with anything to set (the built-in scheme's language defaults,
+ * Rider's C# and RustRover's Rust, the imported scheme's own and the user's language overrides). "" only when
+ * none of these applies.
+ */
 export function schemeCss(
   setting: string | undefined,
   overrides: Record<string, Record<string, TextAttributesOverride>> | undefined,
@@ -1098,9 +1486,15 @@ export function schemeCss(
     .filter(([k, v]) => /^--[\w-]+$/.test(k) && SAFE.test(v))
     .map(([k, v]) => `  ${k}: ${v} !important;`);
   let css = body.length ? `:root {\n${body.join("\n")}\n}\n` : "";
+  // A plugin theme keeps its own editor colours in every language, unless a scheme was chosen over it.
+  const languageAttributes = schemeLanguageAttributes(
+    id,
+    valid,
+    !!el?.hasAttribute("data-red-green") || (!!el?.dataset.pluginTheme && !pluginTheme),
+  );
   for (const language of Object.values(SCHEME_LANGUAGE_SCOPES)) {
     const scoped = [
-      ...overrideDeclarations(valid[id]?.attributes, language),
+      ...overrideDeclarations(languageAttributes, language),
       ...overrideDeclarations(overrides?.[id], language),
     ];
     if (language === "Python" && scoped.length) {
@@ -1113,7 +1507,8 @@ export function schemeCss(
       ))
         scoped.push([key, `var(${fallback})`]);
     }
-    const languageBody = scoped
+    // Built-in defaults first, so the imported scheme's and the user's values replace them.
+    const languageBody = [...new Map(scoped)]
       .filter(([k, v]) => /^--[\w-]+$/.test(k) && SAFE.test(v))
       .map(([k, v]) => `  ${k}: ${v} !important;`);
     // The editor of that language, and a block of it in another editor (a Markdown code fence).

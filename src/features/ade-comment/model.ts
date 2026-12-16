@@ -51,16 +51,22 @@ export interface CommentTarget {
   code: string;
 }
 
-const MAX_CODE_LINES = 40;
+export const MAX_CODE_LINES = 40;
+
+const MORE_LINES = /^… \(\d+ more lines\)$/;
+
+/** `code` cut to its first lines, with how many more there were; code already cut stays as it is. */
+export function clipCode(code: string): string {
+  const lines = code.split(/\r?\n/);
+  if (lines.length <= MAX_CODE_LINES) return code;
+  if (lines.length === MAX_CODE_LINES + 1 && MORE_LINES.test(lines[MAX_CODE_LINES]!)) return code;
+  return [...lines.slice(0, MAX_CODE_LINES), `… (${lines.length - MAX_CODE_LINES} more lines)`].join("\n");
+}
 
 /** The message a session receives for a review comment. */
 export function commentMessage(target: CommentTarget, comment: string): string {
   const where = target.from === target.to ? `line ${target.from}` : `lines ${target.from}-${target.to}`;
-  const lines = target.code.split(/\r?\n/);
-  const code =
-    lines.length > MAX_CODE_LINES
-      ? [...lines.slice(0, MAX_CODE_LINES), `… (${lines.length - MAX_CODE_LINES} more lines)`].join("\n")
-      : target.code;
+  const code = clipCode(target.code);
   const fence = code.includes("```") ? "````" : "```";
   return [`Review comment on \`${target.rel}\` ${where}:`, "", fence, code, fence, "", comment.trim()].join("\n");
 }

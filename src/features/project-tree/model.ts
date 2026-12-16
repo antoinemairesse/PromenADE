@@ -7,7 +7,16 @@ import type { FileEntry, OutlineItem } from "@/bindings";
 import { isIgnoredName } from "@/platform/ignoredNames";
 import { ipcPath } from "@/platform/paths";
 import { useProject } from "@/platform/project";
-import { ancestorsWithin, insideAnyOf, isInside, isSameOrInside, nameOf, parentOf, relativeTo } from "./paths";
+import {
+  ancestorsWithin,
+  insideAnyOf,
+  isInside,
+  isSameOrInside,
+  joinPath,
+  nameOf,
+  parentOf,
+  relativeTo,
+} from "./paths";
 
 export interface TreeOptions {
   /** Applied only by the Unity pane, never persisted as a user preference. */
@@ -25,6 +34,8 @@ export interface TreeOptions {
   compact: boolean;
   /** Folders explicitly shown as separate rows for the current project session. */
   individualFolders?: ReadonlySet<string>;
+  /** Configured resource roots remain separate rows when compacting folders. */
+  resourceRoots?: ReadonlySet<string>;
   foldersFirst: boolean;
   /** Order within a folder: name, file type (extension), or newest modification first. */
   sortBy: SortKey;
@@ -67,6 +78,9 @@ export interface ProjectNode {
   note?: string;
   /** A node grouping other nodes, without a folder of its own ("External Libraries"). */
   group?: boolean;
+  /** A plugin-created grouping folder and its ID within its native parent. */
+  virtualFolder?: true;
+  virtualFolderId?: string;
   /** A group node: the file whose context-menu groups its menu shows (a solution's `.sln`). */
   menuPath?: string;
   /** Library sources: no new / rename / move / delete. */
@@ -82,9 +96,27 @@ export interface TreeModel {
   byKey: Map<string, ProjectNode>;
   /** Any folder / file path present in the model → key of the node showing it. */
   keyOfPath: Map<string, string>;
+  /** Parent keys whose order is supplied by a project pane provider. */
+  projectedDirectories?: ReadonlySet<string>;
 }
 
 export type Listings = ReadonlyMap<string, readonly FileEntry[]>;
+
+/** The project's assets folder: the root of the Unity view. */
+export const unityAssetsRoot = (root: string) => joinPath(root, "Assets");
+/** The package folder shown alongside the assets root in the Unity view. */
+export const unityPackagesRoot = (root: string) => joinPath(root, "Packages");
+
+/** Top-level roots of the Unity view, in display order: Assets, then Packages. */
+export function unityViewRoots(root: string): [assets: string, packages: string] {
+  return [unityAssetsRoot(root), unityPackagesRoot(root)];
+}
+
+/** The Unity view root containing `path` (Assets or Packages), if any. */
+export function unityViewRootFor(root: string, path: string): string | null {
+  for (const viewRoot of unityViewRoots(root)) if (isSameOrInside(path, viewRoot)) return viewRoot;
+  return null;
+}
 
 export function unityPathVisible(path: string, opts: TreeOptions): boolean {
   if (opts.unityRoot && path.startsWith(opts.unityRoot + "/")) {
@@ -217,14 +249,19 @@ export function buildModel(
     let end = entry;
     if (opts.compact && !(placeholder && placeholder.parent === entry.path)) {
       for (;;) {
-        if (opts.individualFolders?.has(end.path) || SOURCE_ROOT.test(relativeTo(root.path, end.path))) break;
+        if (
+          opts.individualFolders?.has(end.path) ||
+          opts.resourceRoots?.has(end.path) ||
+          SOURCE_ROOT.test(relativeTo(root.path, end.path))
+        )
+          break;
         const listing = listings.get(end.path);
         if (!listing) break;
         const visible = visibleEntries(listing, opts);
         if (visible.length !== 1) break;
         const only = visible[0]!;
         if (only.kind !== "dir" || only.ignored !== entry.ignored || only.excluded !== entry.excluded) break;
-        if (opts.individualFolders?.has(only.path)) break;
+        if (opts.individualFolders?.has(only.path) || opts.resourceRoots?.has(only.path)) break;
         if (placeholder && placeholder.parent === only.path) break;
         end = only;
         chain.push(only.path);
@@ -413,6 +450,24 @@ export function memberNodes(file: string, items: readonly OutlineItem[]): Projec
       member: item,
     };
   });
+}
+
+const JVM_SOURCE = /\.(java|kt)$/;
+const TYPE_KINDS: ReadonlySet<OutlineItem["kind"]> = new Set(["class", "interface", "enum", "struct"]);
+
+/**
+ * The member rows under a file with Show Members. A Java or Kotlin file whose only top-level
+ * declaration is a type named after the file is shown as that type, so its rows are the
+ * type's members, as in IntelliJ IDEA, not the type again.
+ */
+export function fileMemberNodes(file: string, items: readonly OutlineItem[]): ProjectNode[] {
+  if (JVM_SOURCE.test(file)) {
+    const stem = file.slice(file.lastIndexOf("/") + 1).replace(JVM_SOURCE, "");
+    const declared = items.filter((i) => i.kind !== "package" && i.kind !== "module");
+    const sole = declared.length === 1 ? declared[0]! : null;
+    if (sole && sole.name === stem && TYPE_KINDS.has(sole.kind)) return memberNodes(file, sole.children);
+  }
+  return memberNodes(file, items);
 }
 
 /**

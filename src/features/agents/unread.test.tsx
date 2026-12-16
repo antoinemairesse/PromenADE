@@ -12,11 +12,14 @@ import {
 import { AgentsView } from "./AgentsView";
 import { AgentsStatus } from "./AgentsStatus";
 import { activate } from "./index";
+import { chainNeighbour, loadSide } from "@/features/vcs/diffInput";
 import { openChangeDiff } from "./session/ChangesTab";
 import * as actions from "@/platform/actions";
 import { commands } from "@/platform/ipc";
 import { deferred } from "@/test/deferred";
-import { CHANGES_KIND, changesKey, SESSION_KIND, sessionKey, TASK_DRAG } from "./model";
+import feedbackStyles from "@/ui/Feedback.module.css";
+import agentsStyles from "./Agents.module.css";
+import { CHANGES_KIND, changesKey, SESSION_KIND, sessionKey, TASK_DRAG, taskAttentionTone } from "./model";
 import {
   HOME,
   connect,
@@ -27,6 +30,7 @@ import {
   openHome,
   openTask,
   refreshChanges,
+  runQuietly,
   setSessionLocation,
   undockTask,
   useAgents,
@@ -135,6 +139,37 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+it("keeps a prompt rewrite off the task list and status bar while awaiting the reply", () => {
+  const release = runQuietly("one");
+  try {
+    emit({ type: "task", task: { ...task("one"), title: "Rewrite the prompt" } });
+    render(
+      <>
+        <AgentsView />
+        <AgentsStatus />
+      </>,
+    );
+    expect(useAgents.getState().tasks.get("one")?.status).toBe("running");
+    expect(screen.getByText("two")).toBeVisible();
+    expect(screen.queryByText("Rewrite the prompt")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "1 running" })).not.toBeInTheDocument();
+  } finally {
+    act(release);
+  }
+});
+
+it.each(["before", "after"])("ignores late replies when a cancelled rewrite is released %s removal", (when) => {
+  const release = runQuietly("one");
+  if (when === "before") release();
+  emit({ type: "removed", id: "one" });
+  if (when === "after") release();
+  finished();
+  expect(useAgents.getState().tasks.has("one")).toBe(false);
+  expect(useAgents.getState().tasks.has("two")).toBe(true);
+  expect(useAgents.getState().unread.size).toBe(0);
+  expect(backend.notify).not.toHaveBeenCalled();
+});
+
 describe("agent tab titles", () => {
   it("refreshes restored tab titles when tasks finish loading", async () => {
     disconnect();
@@ -237,10 +272,17 @@ describe("agent unread activity", () => {
   it("keeps the latest usage limits per provider without marking anything unread", () => {
     const fiveHour = (usedPercent: number) => [{ window: "five_hour", usedPercent, resetsMs: null }];
     emit({ type: "limits", provider: "claude", limits: fiveHour(10) });
-    emit({ type: "limits", provider: "codex", limits: fiveHour(50) });
+    emit({ type: "limits", provider: "codex", limits: fiveHour(50), plan: "pro" });
     emit({ type: "limits", provider: "claude", limits: fiveHour(12) });
     expect(useAgents.getState().limits.get("claude")).toEqual(fiveHour(12));
     expect(useAgents.getState().limits.get("codex")).toEqual(fiveHour(50));
+    expect(useAgents.getState().limitInfo.get("codex")?.plan).toBe("pro");
+    emit({ type: "limits", provider: "codex", task: "a", model: "m", limits: fiveHour(60) });
+    expect(useAgents.getState().limits.get("codex")).toEqual(fiveHour(50));
+    emit({ type: "limits", provider: "codex", limits: [] });
+    expect([...useAgents.getState().limits.keys()]).toEqual(["claude"]);
+    expect(useAgents.getState().limits.has("codex")).toBe(false);
+    expect(useAgents.getState().limitInfo.has("codex")).toBe(false);
     expect(useAgents.getState().unread.size).toBe(0);
   });
 
@@ -433,7 +475,30 @@ describe("agent unread activity", () => {
 });
 
 describe("agent unread indicators", () => {
-  it("shows a dot on the task and a clickable status count even when all tasks are idle", () => {
+  it.each<[string, Partial<AgentTask>, boolean, ReturnType<typeof taskAttentionTone>]>([
+    ["finished and unread", { status: "ready" }, true, "success"],
+    ["finished and read", { status: "ready" }, false, null],
+    ["needs input", { status: "needsInput" }, true, "warning"],
+    ["failed", { status: "failed" }, true, "danger"],
+    ["usage limited", { status: "limited" }, true, "danger"],
+    ["interrupted", { status: "ready", interrupted: { reason: "windowClose", atMs: 1 } }, true, "warning"],
+    [
+      "waiting for network",
+      {
+        status: "running",
+        retry: { attempt: 1, maxRetries: null, retryAtMs: null, error: null, deadlineMs: 2 },
+      },
+      true,
+      "warning",
+    ],
+    ["running", { status: "running" }, true, null],
+    ["starting", { status: "starting" }, true, null],
+    ["archived", { status: "archived" }, true, null],
+  ])("maps %s to its attention tone", (_name, overrides, unread, expected) => {
+    expect(taskAttentionTone({ ...task("one"), ...overrides }, unread)).toBe(expected);
+  });
+
+  it("shows a success dot on the task and a clickable blue status count even when all tasks are idle", () => {
     emit({ type: "task", task: task("one", "ready") });
     emit({ type: "attention", task: "one", eventId: "one:finished:1", reason: "finished" });
     render(
@@ -442,14 +507,29 @@ describe("agent unread indicators", () => {
         <AgentsStatus />
       </>,
     );
-    expect(screen.getByRole("img", { name: "Unread" })).toBeInTheDocument();
+    expect(screen.getByRole("status", { name: "Ready" })).toHaveClass(feedbackStyles["tone-success"]!);
+    expect(screen.getByRole("button", { name: "1 unread" }).querySelector(`.${agentsStyles.unreadDot}`)).toHaveClass(
+      agentsStyles.unreadDot!,
+    );
     fireEvent.click(screen.getByRole("button", { name: "1 unread" }));
     expect(backend.openInput).toHaveBeenCalledWith(expect.objectContaining({ data: { task: "one", title: "one" } }), {
       focus: true,
     });
     show();
-    expect(screen.queryByRole("img", { name: "Unread" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("status", { name: "Ready" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /unread/ })).not.toBeInTheDocument();
+  });
+
+  it.each<[string, Partial<AgentTask>, string, string]>([
+    ["needs input", { status: "needsInput" }, "Needs input", "tone-warning"],
+    ["failed", { status: "failed" }, "Failed", "tone-danger"],
+    ["limited", { status: "limited" }, "Usage limit", "tone-danger"],
+    ["interrupted", { status: "ready", interrupted: { reason: "quit", atMs: 1 } }, "Interrupted", "tone-warning"],
+  ])("uses the %s outcome tone in the Agents list", (_name, overrides, label, toneClass) => {
+    emit({ type: "task", task: { ...task("one"), ...overrides } });
+    act(() => useAgents.setState((s) => ({ unread: new Set(s.unread).add("one") })));
+    render(<AgentsView />);
+    expect(screen.getByRole("status", { name: label })).toHaveClass(feedbackStyles[toneClass]!);
   });
 
   it("counts unread and needs-input tasks once each in the sidebar badge", () => {
@@ -583,6 +663,29 @@ describe("docking a conversation in the tool window", () => {
   });
 });
 
+describe("streaming entries", () => {
+  it("grows the conversation in place, by revision, instead of copying it", () => {
+    const user: AgentEntry = { type: "user", text: "Hi", attachments: [] };
+    const entries: AgentEntry[] = [user, { type: "agent", text: "He" }];
+    useAgents.setState({ entries: new Map([["one", entries]]) });
+    const before = useAgents.getState();
+    const beforeList = before.entries.get("one")!;
+
+    emit({ type: "append", task: "one", subagent: null, index: 1, from: 2, text: "llo" });
+
+    const after = useAgents.getState();
+    expect(after.entries).toBe(before.entries);
+    expect(after.entries.get("one")).toBe(beforeList);
+    expect(beforeList[1]).toEqual({ type: "agent", text: "Hello" });
+    expect(after.entryRevisions.get("one")).toBe(1);
+
+    // A new entry is a structural change: the copy is replaced so array subscribers see it.
+    emit({ type: "entry", task: "one", subagent: null, index: 2, entry: { type: "agent", text: "More" } });
+    expect(useAgents.getState().entries).not.toBe(after.entries);
+    expect(useAgents.getState().entries.get("one")).toHaveLength(3);
+  });
+});
+
 describe("streaming while the conversation loads", () => {
   it("applies what arrived meanwhile on top of the loaded copy", async () => {
     let resolve!: (entries: AgentEntry[]) => void;
@@ -615,14 +718,41 @@ describe("the diff of an agent change", () => {
     repo: null,
   });
 
+  it("shares the base read between a navigation probe and the editor", async () => {
+    const read = vi.spyOn(commands, "agentBaseText");
+    try {
+      await openChangeDiff(task("one"), "/project/a.ts");
+      const { path, left } = backend.openInput.mock.lastCall![0].data;
+      const texts = await Promise.all([loadSide(path, left), loadSide(path, left)]);
+      expect(texts).toEqual(["base of /project/a.ts", "base of /project/a.ts"]);
+      expect(read).toHaveBeenCalledTimes(1);
+    } finally {
+      read.mockRestore();
+    }
+  });
+
+  it("opens an added file without reading sibling bases", async () => {
+    const read = vi.spyOn(commands, "agentBaseText");
+    try {
+      const files = Array.from({ length: 7 }, (_, i) => change(`/project/${i}.ts`));
+      useAgents.setState({ changes: new Map([["one", [...files, { ...change("/project/new.ts"), kind: "added" }]]]) });
+      await openChangeDiff(task("one"), "/project/new.ts");
+      expect(read).not.toHaveBeenCalled();
+      expect(backend.openInput.mock.lastCall![0].data.left.absent).toBe(true);
+    } finally {
+      read.mockRestore();
+    }
+  });
+
   it("lists the task's other changed files, so F7 moves on to the next one", async () => {
     useAgents.setState({ changes: new Map([["one", [change("/project/a.ts"), change("/project/b.ts")]]]) });
     await openChangeDiff(task("one"), "/project/b.ts");
     const input = backend.openInput.mock.lastCall![0];
     expect(input.data.path).toBe("/project/b.ts");
-    expect(input.data.left).toEqual({ type: "text", text: "base of /project/b.ts", label: "Base" });
+    expect(await loadSide(input.data.path, input.data.left)).toBe("base of /project/b.ts");
     expect(input.data.chain.map((d: { path: string }) => d.path)).toEqual(["/project/a.ts", "/project/b.ts"]);
-    expect(input.data.chain[0].left.text).toBe("base of /project/a.ts");
+    const previous = chainNeighbour(input.data, -1)!;
+    expect(await loadSide(previous.path, previous.left)).toBe("base of /project/a.ts");
   });
 
   it("in the last turn, lists that turn's files against how they were as it started", async () => {

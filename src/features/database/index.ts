@@ -10,6 +10,7 @@ import { onFileOperation } from "@/platform/fileOps";
 import { tx } from "@/platform/i18n";
 import { call, commands, emitLocalIdeEvent, onIdeEvent } from "@/platform/ipc";
 import { registerActions, type ActionContext } from "@/platform/actions";
+import { databaseSearchIndex } from "./search";
 import { activeCellGrid } from "./cellActions";
 import {
   activeTableEditor,
@@ -22,6 +23,7 @@ import { useProject } from "@/platform/project";
 import { projectLocation, useRemote } from "@/platform/remote";
 import {
   editorService,
+  registerEditorDropHandler,
   registerEditorKind,
   registerOverlay,
   registerProjectViewRoot,
@@ -33,19 +35,22 @@ import {
   setFileDecorations,
   toolWindowService,
   notifyTabTintsChanged,
+  provideDatabaseService,
 } from "@/workbench/contributions";
+import { DB_COLUMNS_DRAG, dropColumnNames, hideDropCursor, showDropCursor } from "./columnDrop";
 import { installCellActions } from "./cellActions";
 import { installValueEditorActions } from "./valueEditorActions";
 import { registerResultTabActions } from "./resultTabActions";
 import { colorVar, supportsExplain } from "./model";
-import { SQL_LANGUAGE } from "./sqlLanguage";
+import { parseJetbrainsDataSources } from "./jetbrainsDataSources";
+import { DB_CONSOLES_ROOT, SQL_LANGUAGE } from "./sqlLanguage";
 import { TABLE_KIND, tableTitle, type TableRef } from "./tableInput";
 import { DIAGRAM_KIND, diagramTitle } from "./erDiagram";
 import { isCsvPath } from "./csv";
 import { registerCsvLiveSource, useCsvSourceHidden } from "./csvModes";
 import { databaseRequest, projectRequest } from "./requests";
 import { nodeSchema, nodeTarget, type DbNode } from "./nodes";
-import { registerDatabaseTreeActions } from "./treeActions";
+import { openTableData, registerDatabaseTreeActions } from "./treeActions";
 import {
   DB_TOOL_WINDOW,
   consoleSource,
@@ -61,6 +66,7 @@ import {
   sourceById,
   newConsole,
   openConsole,
+  openConsoleWith,
   openHistory,
   openSourceDialog,
   useDatabase,
@@ -129,9 +135,11 @@ function consoleStartSchema(arg: unknown, id: string): string | undefined {
 function useDatabaseHeaderMenu(): MenuItem[] {
   const separate = useDatabase((s) => s.separateProceduresAndFunctions);
   const comments = useDatabase((s) => s.showTableComments);
+  const sizes = useDatabase((s) => s.showTableSizes);
   return [
     { kind: "action", action: "db.separateProceduresAndFunctions", checked: separate },
     { kind: "action", action: "db.showTableComments", checked: comments },
+    { kind: "action", action: "db.showTableSizes", checked: sizes },
   ];
 }
 
@@ -149,6 +157,7 @@ const TABLE_COMMANDS: Array<[TableCommand, string, string, string[]]> = [
   ["deleteRows", "db.deleteRows", "Delete Rows", ["remove rows"]],
   ["restoreRows", "db.restoreRows", "Restore Rows", ["undelete rows"]],
   ["revertRows", "db.revertSelected", "Revert Selected", ["revert rows", "discard row changes", "undo"]],
+  ["relatedRows", "db.goToRelatedRows", "Go to Related Rows", ["foreign key", "referenced", "referencing"]],
 ];
 
 /** The editor and rows a menu passed (focus has moved to the menu), else the focused grid's. */
@@ -220,7 +229,7 @@ export function activate(): () => void {
         if (disposed || current !== consolesRootGeneration) return;
         consolesDir = path;
         unregisterConsolesRoot = registerProjectViewRoot({
-          id: "db-consoles",
+          id: DB_CONSOLES_ROOT,
           label: tx("Database Consoles"),
           icon: "db-consoles",
           path,
@@ -248,6 +257,13 @@ export function activate(): () => void {
     }),
     registerDatabaseWindow(),
     registerResultsDestination(),
+    // Dropping column rows on an editor inserts their names at the drop position, one per caret.
+    registerEditorDropHandler({
+      accepts: (type) => type === DB_COLUMNS_DRAG,
+      over: (_data, target) => showDropCursor(target),
+      leave: () => hideDropCursor(),
+      drop: (data, target) => dropColumnNames(data.payload, target),
+    }),
     registerEditorKind({
       kind: "db-workspace",
       singleton: true,
@@ -287,7 +303,7 @@ export function activate(): () => void {
       id: "database.console",
       order: 57,
       extensions: lazyEditorExtension(
-        (ctx) => ctx.language === SQL_LANGUAGE && !ctx.virtual && !ctx.readOnly,
+        (ctx) => ctx.language === SQL_LANGUAGE && !ctx.virtual,
         () => import("./console").then((m) => m.consoleExtension),
       ),
     }),
@@ -297,6 +313,14 @@ export function activate(): () => void {
       extensions: lazyEditorExtension(
         (ctx) => /\.xml$/i.test(ctx.path) && !ctx.virtual,
         () => import("./mybatis").then((m) => m.mapperExtension),
+      ),
+    }),
+    registerEditorContribution({
+      id: "database.javaSql",
+      order: 58,
+      extensions: lazyEditorExtension(
+        (ctx) => ctx.language === "java" && !ctx.virtual,
+        () => import("./javaSql").then((m) => m.javaSqlExtension),
       ),
     }),
     // A reopened project starts with a fresh backend: forget the old one's state.
@@ -312,6 +336,7 @@ export function activate(): () => void {
         catalogs: {},
         schemas: {},
         tables: {},
+        tableSizes: {},
         details: {},
         objects: {},
         completion: {},
@@ -507,7 +532,26 @@ export function activate(): () => void {
         category: "Tools",
         keywords: ["table editor", "file structure", "columns"],
         when: "dbTableEditorFocus",
+        keyWhen: "dbTableEditorFocus",
         run: () => activeTableEditor()?.showColumns(),
+      },
+      {
+        id: "db.editFilterCriteria",
+        title: "Edit Filter Criteria",
+        category: "Tools",
+        keywords: ["table editor", "where", "filter", "data editor"],
+        when: "dbTableEditorFocus",
+        enabled: () => !!focusedTableEditor()?.editFilter,
+        run: () => activeTableEditor()?.editFilter?.("where"),
+      },
+      {
+        id: "db.editOrdering",
+        title: "Edit Ordering",
+        category: "Tools",
+        keywords: ["table editor", "order by", "sort", "data editor"],
+        when: "dbTableEditorFocus",
+        enabled: () => !!focusedTableEditor()?.editFilter,
+        run: () => activeTableEditor()?.editFilter?.("order"),
       },
       {
         id: "db.submitChanges",
@@ -580,8 +624,16 @@ export function activate(): () => void {
       },
     ]),
   ];
+  provideDatabaseService({
+    searchIndex: databaseSearchIndex,
+    openConsole,
+    openConsoleWith,
+    openTableData,
+    parseJetBrainsDataSources: parseJetbrainsDataSources,
+  });
   return () => {
     disposed = true;
+    provideDatabaseService(undefined);
     consolesRootGeneration++;
     unregisterConsolesRoot();
     disposers.reverse().forEach((d) => d());

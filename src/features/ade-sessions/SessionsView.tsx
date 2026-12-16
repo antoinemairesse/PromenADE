@@ -10,7 +10,7 @@ import { moveTasksToGroup, openTask, useAgents } from "@/features/agents/store";
 import { groupMenu, taskMenu } from "@/features/agents/taskActions";
 import { executeAction } from "@/platform/actions";
 import { tx } from "@/platform/i18n";
-import { Icon, Menu } from "@/ui";
+import { Icon, Menu, type MenuItem } from "@/ui";
 import type { EditorInput } from "@/workbench/contributions";
 import { maybeEditorService } from "@/workbench/contributions";
 import {
@@ -51,6 +51,12 @@ function useOpenSession(): string | null {
   );
   return task;
 }
+
+/**
+ * A closed menu's items: the session and folder menus are only built when opened, not on each
+ * render of every row (the list renders again whenever a session changes).
+ */
+const NO_ITEMS: MenuItem[] = [];
 
 /** Drag type of a session row; its data is the session's id. */
 const DRAG_TYPE = "application/x-promenade-session";
@@ -104,7 +110,7 @@ function SessionRow({ task, open, unread, now }: { task: AgentTask; open: boolea
         placement="bottom-end"
         onClose={() => setMenu(false)}
         aria-label={task.title}
-        items={taskMenu([task])}
+        items={menu ? taskMenu([task]) : NO_ITEMS}
       />
     </li>
   );
@@ -191,7 +197,7 @@ function FolderItem({
           placement="bottom-end"
           onClose={() => setMenu(false)}
           aria-label={folder.name}
-          items={groupMenu(folder)}
+          items={menu ? groupMenu(folder) : NO_ITEMS}
         />
       </div>
       {open && (

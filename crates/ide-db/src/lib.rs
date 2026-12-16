@@ -34,7 +34,7 @@ pub use conn::{Held, Pool, QueryResult, ResultColumn, TruncatedCell};
 pub use history::HistoryEntry;
 pub use plan::{PlanNode, PlanProperty};
 pub use source::{
-    DataSource, DbColor, DbDriver, DbDuckLake, DbDuckLakeKind, DbExternalTunnel, DbIntrospection, DbOptions,
+    DataSource, DbAuth, DbColor, DbDriver, DbDuckLake, DbDuckLakeKind, DbExternalTunnel, DbIntrospection, DbOptions,
     DbProperty, DbSchemaSelection, DbSnowflake, DbSnowflakeAuth, DbSourceFolder, DbSsh, DbSshAuth, DbSslMode, DbTxMode,
     DbVisibilityChange,
 };
@@ -155,6 +155,35 @@ pub struct TableInfo {
     #[serde(default)]
     #[specta(optional)]
     pub comment: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+#[serde(rename = "DbTableSize")]
+pub struct TableSize {
+    pub name: String,
+    pub data_bytes: u64,
+    /// Some MySQL-compatible engines report NULL for INDEX_LENGTH.
+    pub index_bytes: Option<u64>,
+    pub total_bytes: u64,
+}
+
+impl TableSize {
+    fn from_row(driver: DbDriver, row: Vec<Option<String>>) -> Option<Self> {
+        let mut items = row.into_iter();
+        let name = items.next().flatten()?;
+        let bytes: u64 = items.next().flatten()?.parse().ok()?;
+        let index_bytes = items.next()?.map(|value| value.parse::<u64>()).transpose().ok()?;
+        let (data_bytes, index_bytes, total_bytes) = match driver {
+            DbDriver::Postgres => {
+                // The server computes the figures separately while the relation may be changing.
+                let indexes = index_bytes?.min(bytes);
+                (bytes - indexes, Some(indexes), bytes)
+            }
+            _ => (bytes, index_bytes, bytes.checked_add(index_bytes.unwrap_or_default())?),
+        };
+        Some(Self { name, data_bytes, index_bytes, total_bytes })
+    }
 }
 
 /// Non-secret identity of an already-connected data source target.
@@ -404,11 +433,21 @@ pub struct ConsoleId<'a> {
     pub window: &'a str,
     pub path: &'a str,
     expected_manual: Option<bool>,
+    /// Keeps its connection from the first statement on, not from the first that needs one.
+    script: bool,
 }
 
 impl<'a> ConsoleId<'a> {
     pub const fn new(window: &'a str, path: &'a str) -> Self {
-        Self { window, path, expected_manual: None }
+        Self { window, path, expected_manual: None, script: false }
+    }
+
+    /// A run of statements outside any console, `run` naming it uniquely in `window`. It runs on one
+    /// connection, as each database's own client runs a script, and releasing it with
+    /// [`DbManager::release_target_console`] closes that connection instead of returning it to the
+    /// pool with the session state the script left.
+    pub const fn script(window: &'a str, run: &'a str) -> Self {
+        Self { window, path: run, expected_manual: None, script: true }
     }
 
     pub fn expecting_manual(mut self, manual: Option<bool>) -> Self {
@@ -930,7 +969,7 @@ impl DbManager {
     }
 
     async fn password(&self, source: &DataSource) -> Option<String> {
-        if source.duck_lake.is_some() {
+        if source.duck_lake.is_some() || (source.driver == DbDriver::SqlServer && source.auth == DbAuth::Windows) {
             return None;
         }
         match self
@@ -1366,6 +1405,19 @@ impl DbManager {
     pub async fn connected_tables(&self, id: &str, schema: &str) -> IdeResult<Vec<TableInfo>> {
         let pool = self.connected_pool(id)?;
         Self::tables_on(&pool, schema).await
+    }
+
+    /// Reads size statistics only on an already-connected source.
+    pub async fn connected_table_sizes(&self, id: &str, schema: &str) -> IdeResult<Vec<TableSize>> {
+        let pool = self.connected_pool(id)?;
+        let driver = pool.driver();
+        let Some(query) = sql::table_sizes(driver, schema) else { return Ok(Vec::new()) };
+        Ok(pool
+            .rows(&query, MAX_META_ROWS)
+            .await?
+            .into_iter()
+            .filter_map(|row| TableSize::from_row(driver, row))
+            .collect())
     }
 
     async fn tables_on(pool: &Pool, schema: &str) -> IdeResult<Vec<TableInfo>> {
@@ -1916,22 +1968,41 @@ impl DbManager {
                 .and_then(|r| r.into_iter().next().flatten())
                 .unwrap_or_default(),
         };
-        let rows = match &*pool {
-            Pool::Snowflake(p) => {
-                tables = snowflake::meta::completion(p).await?;
-                Vec::new()
+        // Resolve wildcard patterns against schema names before reading any columns.
+        let mut selected = None;
+        if driver == DbDriver::Mysql {
+            let rules = self.source(id)?.introspection;
+            if !rules.all_databases || !rules.all_schemas {
+                let mut names = Self::schemas_on(&pool, false).await?;
+                names.retain(|name| rules.shows_mysql_schema(name));
+                if names.is_empty() {
+                    return Ok(CompletionModel { default_schema, tables, foreign_keys: Vec::new() });
+                }
+                selected = Some(names);
             }
-            // The default schema is read in full: under a shared row cap, a schema with many
-            // tables lost the columns of the tables sorting last (#6118). Other schemas share the cap.
-            _ if !default_schema.is_empty() => {
+        }
+        let mut rows = Vec::new();
+        if let Pool::Snowflake(p) = &*pool {
+            tables = snowflake::meta::completion(p).await?;
+        } else {
+            // Read the default schema in full when visible (#6118). Other schemas share the cap.
+            if !default_schema.is_empty() && selected.as_ref().is_none_or(|names| names.contains(&default_schema)) {
                 let only = sql::completion_columns(driver, sql::CompletionScope::Only(&default_schema));
-                let mut rows = pool.rows(&only, MAX_SCHEMA_COMPLETION_ROWS).await?;
-                let rest = sql::completion_columns(driver, sql::CompletionScope::Except(&default_schema));
-                rows.extend(pool.rows(&rest, MAX_META_ROWS).await?);
-                rows
+                rows = pool.rows(&only, MAX_SCHEMA_COMPLETION_ROWS).await?;
             }
-            _ => pool.rows(&sql::completion_columns(driver, sql::CompletionScope::All), MAX_META_ROWS).await?,
-        };
+            let others: Vec<_>;
+            let rest = match &selected {
+                Some(names) => {
+                    others = names.iter().map(String::as_str).filter(|name| *name != default_schema).collect();
+                    (!others.is_empty()).then_some(sql::CompletionScope::Selected(&others))
+                }
+                None if default_schema.is_empty() => Some(sql::CompletionScope::All),
+                None => Some(sql::CompletionScope::Except(&default_schema)),
+            };
+            if let Some(scope) = rest {
+                rows.extend(pool.rows(&sql::completion_columns(driver, scope), MAX_META_ROWS).await?);
+            }
+        }
         for r in rows {
             let mut it = r.into_iter().map(Option::unwrap_or_default);
             let mut next = || it.next().unwrap_or_default();
@@ -1961,7 +2032,13 @@ impl DbManager {
         let fk_rows = if matches!(driver, DbDriver::Clickhouse | DbDriver::Snowflake) {
             Vec::new()
         } else {
-            pool.rows(sql::foreign_keys(driver), MAX_META_ROWS).await.unwrap_or_else(|e| {
+            let query = match &selected {
+                Some(names) => {
+                    sql::mysql_completion_foreign_keys(&names.iter().map(String::as_str).collect::<Vec<_>>())
+                }
+                None => sql::foreign_keys(driver).to_owned(),
+            };
+            pool.rows(&query, MAX_META_ROWS).await.unwrap_or_else(|e| {
                 tracing::warn!("foreign keys: {}", e.message);
                 Vec::new()
             })
@@ -1980,6 +2057,27 @@ impl DbManager {
         cancel: &CancellationToken,
     ) -> IdeResult<QueryResult> {
         self.execute_from(id, statement, 0, max_rows, cancel, None).await
+    }
+
+    /// Runs `statement` in a driver-enforced read-only session (see [`Pool::execute_read_only`]).
+    /// Exactly one statement is required: SQL that splits into several is refused at the
+    /// connection layer, so a direct caller cannot smuggle in a second one. Not recorded in the
+    /// query history: it runs outside the console, only after the caller confirmed the exact
+    /// statement. `id` is one data source id; callers that expose this to agents must also require
+    /// one unqualified id and a source that is not plugin-owned.
+    pub async fn execute_read_only_query(
+        &self,
+        id: &str,
+        statement: &str,
+        max_rows: usize,
+        cancel: &CancellationToken,
+    ) -> IdeResult<QueryResult> {
+        // Refuse a driver without a read-only session before opening (and connecting) its pool.
+        let source = self.source(id)?;
+        if !matches!(source.driver, DbDriver::Sqlite | DbDriver::Postgres | DbDriver::Mysql | DbDriver::Oracle) {
+            return Err(conn::read_only_unsupported(source.driver));
+        }
+        self.pool(id).await?.execute_read_only(statement, max_rows, cancel).await
     }
 
     /// Refuses transaction control anywhere in a guarded console script before running its first statement.
@@ -2226,7 +2324,8 @@ impl DbManager {
             return p.execute_in_console(statement, skip, max_rows, cancel, console).await;
         }
         let editor = console.filter(|_| !matches!(&*pool, Pool::Snowflake(_)) && !pool.transaction_read_only());
-        let console = console.filter(|_| matches!(&*pool, Pool::Postgres(_)));
+        // A script has no console transaction: it runs in the data source's manual transaction, if any.
+        let console = console.filter(|c| !c.script && matches!(&*pool, Pool::Postgres(_)));
         let session = match console {
             Some(console) => connection.console_transactions.session(console),
             None => self.sessions.lock().get(id).cloned(),
@@ -2450,10 +2549,11 @@ impl DbManager {
         }
         let pool = self.pool(id).await?;
         let driver = pool.driver();
+        let binary = binary_columns(&pool, driver, schema, table, edits).await?;
         let statements = edits
             .iter()
             .map(|e| {
-                let sql = sql::edit_statement(driver, schema, table, e).map_err(IdeError::invalid)?;
+                let sql = sql::edit_statement(driver, schema, table, e, &binary).map_err(IdeError::invalid)?;
                 Ok((sql, !matches!(e, DbRowEdit::Insert { .. })))
             })
             .collect::<IdeResult<Vec<_>>>()?;
@@ -2461,11 +2561,67 @@ impl DbManager {
     }
 }
 
+/// The columns of `table` whose bytes the grid shows as `0x…` hex, looked up only when an edit
+/// carries such a value.
+async fn binary_columns(
+    pool: &Pool,
+    driver: DbDriver,
+    schema: &str,
+    table: &str,
+    edits: &[DbRowEdit],
+) -> IdeResult<Vec<String>> {
+    let hex =
+        |c: &CellValue| c.value.as_deref().is_some_and(|v| v.get(..2).is_some_and(|p| p.eq_ignore_ascii_case("0x")));
+    let carries_hex = edits.iter().any(|edit| match edit {
+        DbRowEdit::Update { key, values } => key.iter().chain(values).any(hex),
+        DbRowEdit::Insert { values: cells } | DbRowEdit::Delete { key: cells } => cells.iter().any(hex),
+    });
+    // The dialects `sql::binary_column` knows binary types of.
+    if !carries_hex || !matches!(driver, DbDriver::Sqlite | DbDriver::Mysql | DbDriver::SqlServer) {
+        return Ok(Vec::new());
+    }
+    let rows = pool.rows(&sql::columns(driver, schema, table), MAX_META_ROWS).await?;
+    Ok(rows
+        .into_iter()
+        .filter_map(|r| {
+            let mut it = r.into_iter();
+            let name = it.next().flatten()?;
+            it.next().flatten().is_some_and(|t| sql::binary_column(driver, &t)).then_some(name)
+        })
+        .collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use ide_ssh::secrets::testing::files_containing;
     use std::path::Path;
+
+    fn size_row(index: Option<&str>) -> Vec<Option<String>> {
+        vec![Some("orders".into()), Some("4096".into()), index.map(str::to_owned)]
+    }
+
+    #[test]
+    fn mysql_table_size_keeps_unknown_indexes_distinct_from_zero() {
+        let parse = |index| TableSize::from_row(DbDriver::Mysql, size_row(index));
+        let size = parse(None).unwrap();
+        assert_eq!(size.data_bytes, 4096);
+        assert_eq!(size.index_bytes, None);
+        assert_eq!(size.total_bytes, 4096);
+        assert_eq!(parse(Some("0")).unwrap().index_bytes, Some(0));
+        assert_eq!(parse(Some("1024")).unwrap().total_bytes, 5120);
+        assert!(parse(Some("invalid")).is_none());
+    }
+
+    #[test]
+    fn postgres_table_size_requires_indexes_to_derive_data_bytes() {
+        let parse = |index| TableSize::from_row(DbDriver::Postgres, size_row(index));
+        assert!(parse(None).is_none());
+        let size = parse(Some("1024")).unwrap();
+        assert_eq!(size.data_bytes, 3072);
+        assert_eq!(size.index_bytes, Some(1024));
+        assert_eq!(size.total_bytes, 4096);
+    }
 
     fn manager(dir: &Path) -> DbManager {
         ide_ssh::secrets::testing::use_memory_store();
@@ -2571,6 +2727,17 @@ mod tests {
             reopened.secret(&DataSource::default(), secrets::ssh_key("s1"), true).await.as_deref(),
             Some("hunter2-tunnel")
         );
+    }
+
+    #[tokio::test]
+    async fn windows_auth_does_not_use_the_sql_login_password() -> IdeResult<()> {
+        let tmp = tempfile::tempdir()?;
+        let db = manager(tmp.path());
+        let sql = DataSource { id: "sql".into(), driver: DbDriver::SqlServer, ..Default::default() };
+        db.set_password(&sql.id, Some("draft".into()), false).await?;
+        assert_eq!(db.password(&sql).await.as_deref(), Some("draft"));
+        assert_eq!(db.password(&DataSource { auth: DbAuth::Windows, ..sql }).await, None);
+        Ok(())
     }
 
     #[tokio::test]

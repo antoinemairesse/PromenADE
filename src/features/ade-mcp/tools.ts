@@ -40,11 +40,10 @@ function points(args: Args, name: string): PlanPoint[] {
 const relOf = (path: string) => useReview.getState().files.find((f) => samePath(f.path, path))?.rel ?? path;
 
 /** The blocks of changes still unexplained, by file (absolute path), in the review's files. */
-async function blocksLeft(only?: string): Promise<Array<[string, string]>> {
+async function blocksLeft(): Promise<Array<[string, string]>> {
   const stats = await currentLineStats();
   const notes = (path: string) => annotationsOf(path);
   return Object.entries(stats)
-    .filter(([path]) => !only || samePath(path, only))
     .map(([path, s]) => [path, describeBlocks(unexplained(s.blocks, notes(path)))] as [string, string])
     .filter(([, left]) => left !== "");
 }
@@ -79,11 +78,24 @@ async function showReviewPlan(args: Args): Promise<string> {
   return [
     `Review plan shown on the merge request page and in the Review window: ${counts.map(([r, n]) => `${n} ${r}`).join(", ")}.`,
     left.length
-      ? `Now explain every block of changes with annotate_code, one call per block, without exception:\n${left
+      ? `Now explain every block of changes, without exception, with annotate_code_batch: the notes of one or several files per call (up to ${MAX_BATCH_NOTES}), not one call per block:\n${left
           .map(([path, blocks]) => `- ${relOf(path)}: lines ${blocks}`)
           .join("\n")}`
       : "Every block of changes is already explained.",
   ].join("\n");
+}
+
+/**
+ * Files listed after each note: the agent annotates block by block, so in a review of hundreds
+ * of files listing them all would repeat the whole review in every answer (the plan lists them
+ * once).
+ */
+const OTHERS_SHOWN = 10;
+
+function othersLeft(files: ReadonlyArray<[string, string]>): string {
+  const shown = files.slice(0, OTHERS_SHOWN).map(([p, b]) => `${relOf(p)} (lines ${b})`);
+  const more = files.length - shown.length;
+  return more ? `${shown.join("; ")}; and ${more} more file${more === 1 ? "" : "s"}` : shown.join("; ");
 }
 
 async function annotateCode(args: Args): Promise<string> {
@@ -99,8 +111,9 @@ async function annotateCode(args: Args): Promise<string> {
     return `The ${kind} is shown on the merge request page (not in the code).`;
   }
   const note = addAnnotation({ path, line, endLine, text, kind: "note" });
-  const left = await blocksLeft(path);
+  // Once over every file: an agent annotates block by block, in reviews of hundreds of files.
   const all = await blocksLeft();
+  const left = all.filter(([p]) => samePath(p, path));
   const here = left.length
     ? `Still unexplained in this file: lines ${left[0]![1]}.`
     : "Every block of this file is explained.";
@@ -108,7 +121,43 @@ async function annotateCode(args: Args): Promise<string> {
   return [
     `Note ${note.id} added on line ${line}, folded in the gutter until the reviewer opens it.`,
     here,
-    elsewhere.length ? `Other files left: ${elsewhere.map(([p, b]) => `${relOf(p)} (lines ${b})`).join("; ")}.` : "",
+    elsewhere.length ? `Other files left: ${othersLeft(elsewhere)}.` : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
+
+/** Notes past this in one call are refused: the agent sends the rest in another call. */
+export const MAX_BATCH_NOTES = 200;
+
+/** `annotate_code` for many blocks: every note checked first, so a bad one adds none. */
+async function annotateCodeBatch(args: Args): Promise<string> {
+  const raw = list(args, "notes");
+  if (!raw.length) throw new Error("`notes` is empty");
+  if (raw.length > MAX_BATCH_NOTES)
+    throw new Error(`At most ${MAX_BATCH_NOTES} notes per call: send the others in another call`);
+  const notes = raw.map((entry, i) => {
+    const n = asArgs(entry);
+    try {
+      const line = int(n, "line");
+      const endLine = optInt(n, "endLine") ?? line;
+      if (endLine < line) throw new Error("`endLine` must not be before `line`");
+      return { path: str(n, "filePath"), line, endLine, text: str(n, "text") };
+    } catch (e) {
+      throw new Error(`notes[${i}]: ${e instanceof Error ? e.message : String(e)}`, { cause: e });
+    }
+  });
+  for (const note of notes) addAnnotation({ ...note, kind: "note" });
+  const files = new Set(notes.map((n) => relOf(n.path)));
+  const left = await blocksLeft();
+  const here = left.filter(([p]) => notes.some((n) => samePath(n.path, p)));
+  const elsewhere = left.filter(([p]) => !notes.some((n) => samePath(n.path, p)));
+  return [
+    `${notes.length} note${notes.length === 1 ? "" : "s"} added in ${files.size} file${files.size === 1 ? "" : "s"}, folded in the gutter until the reviewer opens them.`,
+    here.length
+      ? `Still unexplained in these files: ${here.map(([p, b]) => `${relOf(p)} (lines ${b})`).join("; ")}.`
+      : "Every block of these files is explained.",
+    elsewhere.length ? `Other files left: ${othersLeft(elsewhere)}.` : "",
   ]
     .filter(Boolean)
     .join(" ");
@@ -137,6 +186,7 @@ function update(args: Args): string {
 export const TOOLS: Record<string, (args: Args) => string | Promise<string>> = {
   show_review_plan: showReviewPlan,
   annotate_code: annotateCode,
+  annotate_code_batch: annotateCodeBatch,
   clear_annotations: clear,
   show_tasks: showTaskList,
   update_task: update,

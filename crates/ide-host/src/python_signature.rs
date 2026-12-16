@@ -105,7 +105,7 @@ pub(crate) async fn run(
     let tools = ide_tools::Tools::new(&host.local_data_dir);
     let mut command = tools.rope_command()?;
     command.arg("-c").arg(BOOTSTRAP);
-    ide_core::process::prepare(&mut command);
+    let mut command = ide_core::process::prepare_tool_async(command, Some(cancel)).await?;
     ide_core::process::own_group(&mut command);
     command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut command = tokio::process::Command::from(command);
@@ -173,6 +173,8 @@ pub async fn signature_info(
             })
             .collect(),
         exceptions: Vec::new(),
+        is_constructor: false,
+        delegate_supported: false,
     })
 }
 
@@ -223,7 +225,11 @@ pub async fn change_signature(
     let problems: Vec<RefactoringProblem> = changed
         .warnings
         .iter()
-        .map(|message| RefactoringProblem { severity: ProblemSeverity::Warning, message: message.clone() })
+        .map(|message| RefactoringProblem {
+            severity: ProblemSeverity::Warning,
+            message: message.clone(),
+            location: None,
+        })
         .collect();
     if !problems.is_empty() && confirmation.as_deref() != Some(CONFIRMATION) {
         return Ok(ServerRefactored { problems, edit: None, confirmation: Some(CONFIRMATION.into()) });

@@ -16,6 +16,13 @@ describe("isTestFile", () => {
     for (const path of ["/r/shop/auth.py", "/r/src/Cart.java", "/r/src/cart.ts", "/r/testing.md"])
       expect(isTestFile(path), path).toBe(false);
   });
+
+  it("only looks at the project's own folders inside it", () => {
+    expect(isTestFile("/home/me/test/shop/app/models.py")).toBe(true);
+    expect(isTestFile("/home/me/test/shop/app/models.py", "/home/me/test/shop")).toBe(false);
+    expect(isTestFile("/home/me/test/shop/app/tests/test_models.py", "/home/me/test/shop/")).toBe(true);
+    expect(isTestFile("C:\\me\\test\\shop\\app\\models.py", "C:\\me\\test\\shop")).toBe(false);
+  });
 });
 
 describe("humanize", () => {

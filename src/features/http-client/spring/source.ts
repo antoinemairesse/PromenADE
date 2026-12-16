@@ -71,6 +71,8 @@ export interface ClassDecl {
   classes: ClassDecl[];
   /** The class it extends (`extends Base<T>` / Kotlin `: Base()`), as written. */
   superclass?: string;
+  /** Every supertype it names (`extends` / `implements` / Kotlin `:` list), without type arguments. */
+  supertypes?: string[];
 }
 
 export interface SourceFile {
@@ -366,10 +368,12 @@ class Reader {
     let annotations: Annotation[] = [];
     let header: Tok[] = [];
     let declStart = -1;
+    let angle = 0;
     const reset = () => {
       annotations = [];
       header = [];
       declStart = -1;
+      angle = 0;
     };
     const flushField = (init: Expr | null) => {
       const ids = header.filter((t) => t.kind === "id");
@@ -449,6 +453,8 @@ class Reader {
           cls.ctorParams = this.params(j);
           j = this.match[j]! + 1;
         }
+        let inSupertypes = false;
+        let generics = 0;
         for (; j < to; j++) {
           if (this.is(j, "{") || this.is(j, ";") || this.startsMember(j)) break;
           // Java `extends Base`; Kotlin `: Base(…)` (a supertype called with arguments is the class).
@@ -456,6 +462,15 @@ class Reader {
           if (!cls.superclass && (javaSuper || this.is(j, ":") || this.is(j, ","))) {
             const type = this.typeName(j + 1, to);
             if (type && (javaSuper || this.is(type.end, "("))) cls.superclass = type.name;
+          }
+          if (this.is(j, "<")) generics++;
+          else if (this.is(j, ">")) generics = Math.max(0, generics - 1);
+          const opens =
+            javaSuper || (this.toks[j]!.kind === "id" && this.toks[j]!.text === "implements") || this.is(j, ":");
+          if (opens) inSupertypes = true;
+          if (inSupertypes && generics === 0 && (opens || this.is(j, ","))) {
+            const type = this.typeName(j + 1, to);
+            if (type) (cls.supertypes ??= []).push(type.name.replace(/<.*$/s, ""));
           }
           if (OPEN[this.toks[j]!.text] && this.toks[j]!.kind === "p") j = this.match[j]!;
         }
@@ -526,12 +541,14 @@ class Reader {
         if (t.text === "{") reset();
         continue;
       }
-      if (t.kind === "p" && t.text === ",") {
+      if (t.kind === "p" && t.text === "," && angle === 0) {
         // Enum constants / `int a, b;`.
         reset();
         i++;
         continue;
       }
+      if (t.kind === "p" && t.text === "<") angle++;
+      else if (t.kind === "p" && t.text === ">" && angle > 0) angle--;
       header.push(t);
       i++;
     }

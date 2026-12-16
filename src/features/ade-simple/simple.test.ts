@@ -1,8 +1,10 @@
+import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { registerToolWindow } from "@/workbench/contributions";
 import { showToolWindow, useToolWindowLayout } from "@/workbench/toolwindows/store";
 import { activate } from "./index";
 import { setSimpleView, simpleViewCss, useSimpleView } from "./model";
+import { useLeftBar } from "./StripeTools";
 
 const window = (id: string, anchor: "left" | "right" | "bottom") =>
   registerToolWindow({ id, title: id, icon: "list", anchor, component: () => null });
@@ -46,5 +48,35 @@ describe("simple view", () => {
 
     setSimpleView(false);
     expect(document.documentElement.hasAttribute("data-ade-simple")).toBe(false);
+  });
+});
+
+describe("the left bar", () => {
+  const frame = () => {
+    const outer = document.createElement("div");
+    const bar = document.createElement("nav");
+    bar.dataset.stripeSide = "left";
+    outer.append(bar);
+    return { outer, bar };
+  };
+  afterEach(() => document.body.replaceChildren());
+
+  it("follows the bar as the workbench renders it again", async () => {
+    const first = frame();
+    document.body.append(first.outer);
+    const { result, unmount } = renderHook(() => useLeftBar());
+    expect(result.current).toBe(first.bar);
+
+    // Changes elsewhere on the page leave it be.
+    await act(async () => document.body.append(document.createElement("div")));
+    expect(result.current).toBe(first.bar);
+
+    // An ancestor of the bar leaves the page, then a new bar comes.
+    await act(async () => first.outer.remove());
+    expect(result.current).toBeNull();
+    const second = frame();
+    await act(async () => document.body.append(second.outer));
+    expect(result.current).toBe(second.bar);
+    unmount();
   });
 });

@@ -14,11 +14,13 @@ import {
   commands,
   isTauri,
   isCancelled,
+  nextRequestId,
   type DebugCapabilities,
   type DebugEvent,
   type DebugSessionId,
   type JvmBackendState,
   type LaunchConfig,
+  type RequestId,
   type RunId,
   type RunConfig,
   type Scope,
@@ -27,6 +29,7 @@ import {
   type Variable,
 } from "@/platform/ipc";
 import { confirmTerminate } from "@/workbench/confirmTerminate";
+import { openCodeLocation } from "@/editor/api";
 import {
   maybeEditorService,
   notifications,
@@ -36,6 +39,7 @@ import {
   useDebugRunSessions,
 } from "@/workbench/contributions";
 import { startedServer, type StartedServer } from "@/platform/serverPort";
+import { expireAspireDashboard, watchAspireDashboard } from "@/workbench/aspireDashboard";
 import { breakpointsOf, consumeTemporary, flushBreakpoints, refreshStates, resetStatuses } from "./breakpoints/store";
 import { interpolateLog, logParts, suspends } from "./breakpoints/model";
 import { syncSpecial, useSpecialBreakpoints } from "./breakpoints/special";
@@ -57,7 +61,7 @@ import {
 import { missingAdapter } from "./missingAdapter";
 import { startFailureMessage } from "./startFailure";
 import { evaluateWithImports, forgetImports } from "./classImports";
-import { JAVA_ADAPTER } from "./java";
+import { JAVA_ADAPTER, JAVA_ANALYZER_ADAPTER, KOTLIN_ADAPTER } from "./java";
 import { listensAgain, reconnects, remoteWaitingNote } from "./remote";
 import { isTracing, markTraceStop } from "./streams/streamStore";
 
@@ -75,6 +79,8 @@ export interface DebugSession {
   parent: DebugSessionId | null;
   /** Launch configuration (root sessions), used by Rerun. */
   launch: LaunchConfig | null;
+  /** Module to build for an attached JVM even when the attach cannot be rerun. */
+  attachedModule?: string;
   /** The program runs in a terminal the IDE gave it: the console types into it while it runs. */
   programInput?: boolean;
   /** Process the session is attached to (a Run tab's build tool); stopped with the session. */
@@ -101,6 +107,8 @@ export interface DebugSession {
   frames: StackFrame[];
   /** Why the selected thread's frames could not be loaded (Threads & Variables offers a retry). */
   framesError?: string | null;
+  /** Why the selected frame's downloaded (Source Link) source could not be opened. */
+  sourceError?: { frame: number; message: string } | null;
   selectedFrame: number | null;
   /** Breakpoint hits in this session. */
   hits: number;
@@ -499,11 +507,15 @@ function replaceFinished(name: string, configId?: string, defer = false): Replac
  * An attach to `process` this soon after a session on it ended may be to such a JVM.
  */
 const RELISTEN_MS = 3000;
-export function justDetached(process: RunId | null | undefined): boolean {
+const JDWP_ADAPTERS = new Set([JAVA_ADAPTER, JAVA_ANALYZER_ADAPTER, KOTLIN_ADAPTER, "kotlin-lsp"]);
+export function justDetached(process: RunId | null | undefined, adapter?: string): boolean {
   if (process == null) return false;
+  if (adapter && !JDWP_ADAPTERS.has(adapter)) return false;
   const now = Date.now();
   return Object.values(useDebug.getState().sessions).some(
-    (s) => s.process === process && s.status === "terminated" && s.endedAt != null && now - s.endedAt < RELISTEN_MS,
+    (s) =>
+      s.process === process &&
+      (s.status === "stopping" || (s.status === "terminated" && s.endedAt != null && now - s.endedAt < RELISTEN_MS)),
   );
 }
 
@@ -545,6 +557,7 @@ export function publishContext() {
         return {
           id: session.id,
           configId: session.runConfig?.id ?? null,
+          config: session.runConfig ?? undefined,
           name: session.runConfig?.name ?? session.name,
           startedAt: session.startedAt ?? 0,
           status: session.status,
@@ -574,6 +587,8 @@ export function publishContext() {
   setContext("debugHasVmService", !!s && isLive(s) && !!rootOf(s).vmServiceUri);
   // Refresh Memory View acts on the selected session only.
   setContext("debugHasJvmMemory", !!s && isLive(s) && sessionSupports("jvmMemory", s));
+  // .NET Counters and heap snapshots of the program netcoredbg debugs.
+  setContext("debugSessionDotnet", !!s && isLive(s) && rootOf(s).adapter === "netcoredbg");
   setContext("debugHasJsPage", !!s && isLive(s) && sessionSupports("jsPage", s));
   setContext("debugStreamTracing", !!s && isTracing(s.id));
   setContext(
@@ -734,7 +749,21 @@ function flushConsoleOutput() {
     return { console: consoleBySession, consoleDropped: droppedBySession };
   });
   republishForPorts();
-  for (const [session, text] of printed) debugServerPage(session, text);
+  for (const [session, text] of printed) {
+    debugServerPage(session, text);
+    offerAspireDashboard(session, text);
+  }
+}
+
+/** Debugged Aspire AppHosts, watching for the dashboard on their consoles. */
+const aspireDashboards = new Map<DebugSessionId, (text: string) => void>();
+
+function offerAspireDashboard(id: DebugSessionId, output: string) {
+  const config = useDebug.getState().sessions[id]?.runConfig;
+  if (!config?.params?.aspireHost) return;
+  let watch = aspireDashboards.get(id);
+  if (!watch) aspireDashboards.set(id, (watch = watchAspireDashboard(`aspire:debug:${id}`, config.name)));
+  watch(output);
 }
 
 /**
@@ -932,7 +961,11 @@ const preparations = new Map<DebugSessionId, AbortController>();
 export async function startPreparedSession(
   config: RunConfig,
   prepare: (signal: AbortSignal, report: (text: string, kind?: "system" | "stderr") => void) => Promise<LaunchConfig>,
-  options: { show?: boolean } = {},
+  options: {
+    show?: boolean;
+    /** What "Install and Debug" repeats instead of the prepared launch alone. */
+    retry?: () => void;
+  } = {},
 ): Promise<DebugSessionId | null> {
   const id = --preparationSeq as DebugSessionId;
   const controller = new AbortController();
@@ -972,6 +1005,7 @@ export async function startPreparedSession(
       runConfig: config,
       preparation: { id, signal: controller.signal },
       show: options.show,
+      retry: options.retry,
     });
   } catch (e) {
     if (controller.signal.aborted || isCancelled(e)) return null;
@@ -1005,7 +1039,7 @@ export async function startSession(
     return null;
   }
   // Attaching to a JVM that may be gone: the finished session stays until the attach succeeds.
-  const afterDetach = justDetached(options.process);
+  const afterDetach = justDetached(options.process, launch.adapter);
   const previousActive = useDebug.getState().active;
   // The finished tab stays in place until the new session appears there.
   let replaced =
@@ -1063,6 +1097,7 @@ export async function startSession(
             // The backend may start another adapter than the one asked for; `launch` keeps the request for Rerun.
             adapter: cur.adapter || launch.adapter,
             launch: options.rerunnable === false ? null : launch,
+            attachedModule: options.runConfig?.kind === "tomcat" ? (launch.cwd ?? undefined) : undefined,
             process: options.process ?? null,
             pinned: preparation ? preparation.pinned : replaced?.pinned,
             tabOrder: preparation?.tabOrder ?? replaced?.tabOrder ?? cur.tabOrder ?? allocateTabOrder(),
@@ -1083,9 +1118,10 @@ export async function startSession(
     void syncSpecial();
     return id;
   } catch (e) {
+    const detached = afterDetach || justDetached(options.process, launch.adapter);
     takeReplacement(replaced);
-    settleStart(null, afterDetach);
-    if (afterDetach) {
+    settleStart(null, detached);
+    if (detached) {
       // The JVM that announced the port ended as its previous debugger detached.
       console.info("Debugger not attached: the JVM is gone", { name: launch.name, error: e });
       const { sessions, active } = useDebug.getState();
@@ -1319,6 +1355,7 @@ function markTerminated(id: DebugSessionId) {
   stopTaskbarFlash();
   instructionSteps.delete(id);
   forgetImports(id);
+  if (aspireDashboards.delete(id)) expireAspireDashboard(`aspire:debug:${id}`);
   const page = serverPages.get(id)?.page;
   if (serverPages.delete(id) && page != null) void stopSession(page);
   patch(id, { status: "terminated", endedAt: Date.now(), frames: [], selectedFrame: null, stoppedThread: null });
@@ -1365,15 +1402,54 @@ export function selectFrame(id: DebugSessionId, frameId: number, reveal = true) 
   updateExecutionPoint();
   const s = useDebug.getState().sessions[id];
   const frame = s?.frames.find((f) => f.id === frameId);
-  if (reveal && useDebug.getState().active === id && frame?.path) {
-    void maybeEditorService()?.openFile(frame.path, {
-      selection: { line: frame.line, col: frame.column },
-      // Stepping keeps the code still while the execution line is on screen; another frame is centred.
-      scroll: frame === topFrame(s?.frames ?? []) ? "visible" : "center",
-      focus: false,
-    });
-  }
+  if (reveal && useDebug.getState().active === id && frame)
+    // Stepping keeps the code still while the execution line is on screen; another frame is centred.
+    void openFrameSource(id, frame, false, frame === topFrame(s?.frames ?? []) ? "visible" : "center");
   void loadLocals(id, frameId);
+}
+
+let sourceFetch: RequestId | null = null;
+
+/**
+ * Opens a frame's source at its line. A Source Link file (`sourceUrl`) is downloaded first and
+ * opens read-only like library sources, as does C# decompiled by ILSpy; a newer frame cancels a download still running. A frame
+ * without source (`missingSource`) opens nothing: Frames says why.
+ */
+async function openFrameSource(
+  id: DebugSessionId,
+  frame: StackFrame,
+  focus: boolean,
+  scroll: "center" | "visible" = "center",
+) {
+  if (sourceFetch != null) void commands.cancelRequest(sourceFetch).catch(() => {});
+  sourceFetch = null;
+  if (useDebug.getState().sessions[id]?.sourceError) patch(id, { sourceError: null });
+  if (!frame.path || frame.missingSource) return;
+  const selection = { line: frame.line, col: frame.column };
+  if (frame.decompiled || frame.adapterSource) {
+    await openCodeLocation(frame.path, selection, { focus, scroll });
+    return;
+  }
+  if (!frame.sourceUrl) {
+    await maybeEditorService()?.openFile(frame.path, { selection, scroll, focus });
+    return;
+  }
+  const request = nextRequestId();
+  sourceFetch = request;
+  let path: string;
+  try {
+    path = await call(commands.debugFetchSource(request, frame.sourceUrl));
+  } catch (e) {
+    if (sourceFetch !== request) return;
+    sourceFetch = null;
+    if (!isCancelled(e))
+      patch(id, { sourceError: { frame: frame.id, message: e instanceof Error ? e.message : String(e) } });
+    return;
+  }
+  // Another frame was opened meanwhile.
+  if (sourceFetch !== request) return;
+  sourceFetch = null;
+  await openCodeLocation(path, selection, { focus, scroll });
 }
 
 /**
@@ -1498,12 +1574,8 @@ export async function showExecutionPoint(id: DebugSessionId) {
 
 /** Opens a frame's source at its line (Jump to Source, F4). */
 export async function revealFrame(frame: StackFrame, focus: boolean, scroll: "center" | "visible" = "center") {
-  if (!frame.path) return;
-  await maybeEditorService()?.openFile(frame.path, {
-    selection: { line: frame.line, col: frame.column },
-    scroll,
-    focus,
-  });
+  const id = useDebug.getState().active;
+  if (id != null) await openFrameSource(id, frame, focus, scroll);
 }
 
 export function updateExecutionPoint() {

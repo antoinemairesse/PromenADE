@@ -46,7 +46,7 @@
 .ade-comment-head {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-1);
   min-height: 22px;
 }
 
@@ -66,7 +66,7 @@
 .ade-comment-form {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--space-1-5);
 }
 
 .ade-comment-field {
@@ -90,7 +90,7 @@
 .ade-comment-actions {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-1-5);
 }
 
 .ade-comment-hint {

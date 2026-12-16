@@ -22,9 +22,13 @@ import {
   diffSnippet,
   groupAwards,
   itemOfUrl,
+  LABEL_FALLBACK,
+  labelColors,
   labelText,
   linkReferences,
   parseDiff,
+  paths,
+  scopedLabel,
   stagesOf,
   type GLPosition,
 } from "./item";
@@ -113,6 +117,30 @@ describe("GitLab threads and CI", () => {
   it("writes dark text on light labels", () => {
     expect(labelText("#f0ad4e")).toBe("#1f1f1f");
     expect(labelText("#6f42c1")).toBe("#fff");
+    expect(labelText("#fff")).toBe("#1f1f1f");
+    expect(labelText("#000")).toBe("#fff");
+    expect(labelText("#00b140")).toBe("#1f1f1f");
+    expect(labelText("not a colour")).toBe("#fff");
+  });
+
+  it("keeps a label readable when GitLab's colours are missing or bad", () => {
+    expect(labelColors({ color: "#ffecdb", text_color: "#333333" })).toEqual({
+      background: "#ffecdb",
+      color: "#333333",
+    });
+    expect(labelColors({ color: "#ffecdb" })).toEqual({ background: "#ffecdb", color: "#1f1f1f" });
+    expect(labelColors({ color: "javascript:x", text_color: "red; x" })).toEqual({
+      background: LABEL_FALLBACK,
+      color: "#fff",
+    });
+    expect(labelColors(undefined)).toEqual({ background: LABEL_FALLBACK, color: "#fff" });
+  });
+
+  it("splits scoped labels", () => {
+    expect(scopedLabel("priority::high")).toEqual({ scope: "priority", value: "high" });
+    expect(scopedLabel("workflow::in review::qa")).toEqual({ scope: "workflow::in review", value: "qa" });
+    expect(scopedLabel("bug")).toBeNull();
+    expect(scopedLabel("::x")).toBeNull();
   });
 });
 
@@ -185,7 +213,8 @@ describe("Merge request tab", () => {
       }
       if (req.method !== "GET") return ok("{}");
       if (e === "user") return ok(JSON.stringify(ada));
-      if (e.includes("/labels")) return ok(JSON.stringify([{ name: "webhooks", color: "#f0ad4e" }]));
+      if (e.includes("with_labels_details"))
+        return ok(JSON.stringify([{ ...details, labels: [{ name: "webhooks", color: "#f0ad4e" }] }]));
       if (e.includes("/discussions")) return ok(JSON.stringify(discussions));
       if (e.includes("/notes/10/award_emoji")) return ok(JSON.stringify([{ id: 5, name: "thumbsup", user: bob }]));
       if (e.includes("award_emoji")) return ok("[]");
@@ -230,7 +259,9 @@ describe("Merge request tab", () => {
     renderPage();
     expect(await screen.findByText("Retry failed merchant webhooks")).toBeTruthy();
     expect(screen.getByText("Open")).toBeTruthy();
-    expect(screen.getByText("webhooks")).toBeTruthy();
+    // The label in its GitLab colour, with dark text on it (light label).
+    await waitFor(() => expect(screen.getByText("webhooks").style.background).toBe("rgb(240, 173, 78)"));
+    expect(screen.getByText("webhooks").style.color).toBe("rgb(31, 31, 31)");
     const pipeline = await screen.findByRole("region", { name: "Pipeline" });
     expect(within(pipeline).getByText("failed")).toBeTruthy();
     // Each stage, then its job (named like it here).
@@ -309,6 +340,59 @@ describe("Merge request tab", () => {
       null,
       expect.objectContaining({ endpoint: "projects/acme%2Fshop/uploads/abc/graph.png", binary: true }),
     );
+  });
+
+  const calls = (match: (e: string) => boolean) =>
+    mocks.glabApi.mock.calls
+      .map((c) => c[1] as { method: string; endpoint: string; paginate: boolean })
+      .filter((r) => r.method === "GET" && match(r.endpoint));
+
+  it("reads one page of the diff, for the files threads are on, never the whole diff", async () => {
+    renderPage();
+    expect(await screen.findByText("self.sleep(delay)")).toBeTruthy();
+    expect(calls((e) => e.includes("/diffs"))).toEqual([
+      expect.objectContaining({ endpoint: paths.diffs(project, 1), paginate: false }),
+    ]);
+    expect(paths.diffs(project, 1)).toBe("projects/acme%2Fshop/merge_requests/1/diffs?per_page=50");
+    expect(paths.diffs(project, 1, 2)).toBe("projects/acme%2Fshop/merge_requests/1/diffs?per_page=50&page=2");
+  });
+
+  it("does not read the diff when no thread is on the code", async () => {
+    const base = mocks.glabApi.getMockImplementation()!;
+    mocks.glabApi.mockImplementation((repo: unknown, req: { method: string; endpoint: string }) =>
+      req.endpoint.includes("/discussions") ? ok(JSON.stringify([discussions[1]])) : base(repo, req),
+    );
+    renderPage();
+    expect(await screen.findByText("added 1 commit")).toBeTruthy();
+    await waitFor(() => expect(calls((e) => e.endsWith("/approvals")).length).toBe(1));
+    expect(calls((e) => e.includes("/diffs"))).toEqual([]);
+  });
+
+  it("does not load the tab again each time it shows; Refresh does", async () => {
+    const item = (e: string) => e === "projects/acme%2Fshop/merge_requests/1";
+    renderPage();
+    expect(await screen.findByText("Retry failed merchant webhooks")).toBeTruthy();
+    await waitFor(() => expect(calls((e) => e.endsWith("/approvals")).length).toBe(1));
+    cleanup();
+    renderPage();
+    expect(await screen.findByText("Retry failed merchant webhooks")).toBeTruthy();
+    expect(calls(item)).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await waitFor(() => expect(calls(item)).toHaveLength(2));
+  });
+
+  it("shows suggestions as such and highlights code in the theme's colours", async () => {
+    const base = mocks.glabApi.getMockImplementation()!;
+    const description = "```suggestion:-0+0\nretry(delay)\n```\n\n```js\nconst a = 1;\n```";
+    mocks.glabApi.mockImplementation((repo: unknown, req: { method: string; endpoint: string }) =>
+      req.endpoint === "projects/acme%2Fshop/merge_requests/1"
+        ? ok(JSON.stringify({ ...details, description }))
+        : base(repo, req),
+    );
+    const { container } = renderPage();
+    expect(await screen.findByText("Suggested change")).toBeTruthy();
+    expect(screen.getByText("retry(delay)")).toBeTruthy();
+    await waitFor(() => expect(container.querySelector("pre .tok-keyword")?.textContent).toBe("const"));
   });
 
   it("opens the issues it references in tabs", async () => {

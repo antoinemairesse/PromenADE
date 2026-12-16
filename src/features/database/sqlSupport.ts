@@ -23,13 +23,14 @@ import { formatSql } from "./sql/format";
 import { editorPrefs, sqlCaseStyle } from "@/platform/editorSettings";
 import { SqlResolver, type SqlSymbol } from "./sql/resolve";
 import { useProject } from "@/platform/project";
+import { configuredSqlFileDialect } from "./sqlLanguage";
 import { consoleSchema, consoleSource, duckdbCatalogTree, revealInTree, sourceById, useDatabase } from "./store";
 
 /** Producer id of the console's diagnostics (Problems view, hover). */
 const INSPECTIONS = "sql-inspections";
 const INSPECT_DELAY = 400;
 
-function sourceOf(path: string): { id: string | null; driver: SqlDriver; model: DbCompletion | null } {
+export function sourceOf(path: string): { id: string | null; driver: SqlDriver; model: DbCompletion | null } {
   const id = consoleSource(path);
   const model = id ? (useDatabase.getState().completion[id] ?? null) : null;
   // Unqualified names resolve in the console's active schema (IDEA's schema dropdown).
@@ -48,6 +49,8 @@ function sourceOf(path: string): { id: string | null; driver: SqlDriver; model: 
 export interface SqlText {
   text(state: EditorState): string;
   at?(state: EditorState, pos: number): boolean;
+  /** Completion text as the host language writes it at `pos` (escaped in a string literal). */
+  escape?(state: EditorState, pos: number, text: string): string;
 }
 
 export const WHOLE_FILE: SqlText = { text: (state) => state.doc.toString() };
@@ -225,7 +228,11 @@ function hover(path: string, sql: SqlText): ContributedHover {
 }
 
 function formatter(path: string): ContributedFormatter {
-  return (state, range) => formatSql(state.doc.toString(), sourceOf(path).driver, range, sqlCaseStyle(editorPrefs()));
+  return (state, range) => {
+    const dialect = configuredSqlFileDialect(path);
+    const driver = dialect === "generic" ? "sqlite" : (dialect ?? sourceOf(path).driver);
+    return formatSql(state.doc.toString(), driver, range, sqlCaseStyle(editorPrefs()));
+  };
 }
 
 /** Inspections, navigation and documentation for the SQL of `path` (and Reformat Code for SQL files). */

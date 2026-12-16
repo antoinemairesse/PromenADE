@@ -9,7 +9,7 @@ import type {
   SaveAutomationInput_Deserialize,
   SessionSchedule_Serialize as SessionSchedule,
 } from "../src/bindings";
-import { expect, stubDesktop, stubSettingsWrites, test } from "./fixtures";
+import { expect, ipcCalls, openFromTree, stubDesktop, stubSettingsWrites, test } from "./fixtures";
 
 const claudeProvider: AgentProvider = {
   id: "claude",
@@ -111,8 +111,7 @@ async function installAutomationDesktopHarness(page: import("@playwright/test").
       handlers.agent_memory_list = () => ({
         entries: [],
         providers: [],
-        autoMemory: "inherit",
-        autoMemoryOrigin: "none",
+        workspaceTrusted: true,
       });
       handlers.mcp_list = () => ({ servers: [], external: [] });
       handlers.vcs_branch_info = () => ({ head: "main" });
@@ -572,6 +571,123 @@ test("creates, validates cron, runs, inspects provenance, exports/imports .autom
   await expect(editor).not.toContainText("Imported Security Audit");
 });
 
+test("edits a shared Markdown prompt without publishing the automation until the dialog saves", async ({
+  workbench: page,
+}) => {
+  await installAutomationDesktopHarness(page);
+  await page.evaluate(async () => {
+    const actions = "/src/platform/actions.ts";
+    await (await import(/* @vite-ignore */ actions)).executeAction("agents.automations");
+  });
+  const dashboard = page.getByTestId("automations-editor");
+  await dashboard.getByRole("button", { name: "New Automation" }).click();
+  const dialog = page.getByRole("dialog", { name: "New Automation" });
+  const prompt = "/weekly_digest\n\n\n## Release notes\n- Summarize `CHANGELOG.md`.\n\n```text\nline_one\n```\n\n";
+  await dialog.getByLabel("Name", { exact: true }).fill("Weekly digest");
+  await dialog.getByLabel("Prompt Instructions").fill(prompt);
+  await dialog.getByRole("button", { name: "Advanced" }).click();
+  await dialog.getByLabel("Stop After Runs (optional)").fill("8");
+  await dialog.getByRole("radio", { name: "Edit", exact: true }).press("ArrowRight");
+  await expect(dialog.getByRole("heading", { name: "Release notes" })).toBeVisible();
+  const open = dialog.getByRole("button", { name: "Open in Editor" });
+  await open.press("Enter");
+  await expect(dialog).toHaveCount(0);
+  const live = page.locator("[data-markdown-rich-editor]");
+  await expect(live.getByLabel("Rich Markdown editor")).toBeFocused();
+  const heading = live.getByRole("heading", { name: "Release notes" });
+  await heading.click();
+  await page.keyboard.press(process.platform === "darwin" ? "Meta+ArrowRight" : "End");
+  await page.keyboard.type(" draft");
+  await page.getByRole("button", { name: "Editor and Preview", exact: true }).click();
+  await expect(page.getByRole("document", { name: "Markdown preview" })).toContainText("Release notes draft");
+  await page.keyboard.press("Meta+s");
+  await page.getByRole("button", { name: "Back to Automation" }).click();
+  await expect(open).toBeFocused();
+  await expect(dialog.getByLabel("Name", { exact: true })).toHaveValue("Weekly digest");
+  await expect(dialog.getByLabel("Stop After Runs (optional)")).toHaveValue("8");
+  await dialog.getByRole("radio", { name: "Edit", exact: true }).click();
+  const edited = prompt.replace("Release notes", "Release notes draft");
+  await expect(dialog.getByLabel("Prompt Instructions")).toHaveValue(edited);
+
+  await open.click();
+  await expect(page.getByRole("button", { name: "Editor and Preview", exact: true })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  const source = page.getByRole("textbox", { name: "Prompt Instructions" });
+  await expect(source).toBeFocused();
+  await source.press("Meta+a");
+  await page.keyboard.type("Report only **new** items.");
+  await expect(source).toHaveText("Report only **new** items.");
+  await page.keyboard.press("Meta+w");
+  await expect(dialog.getByLabel("Prompt Instructions")).toHaveValue("Report only **new** items.");
+  expect(await ipcCalls(page, "agent_automation_save")).toHaveLength(0);
+  await dialog.getByRole("button", { name: "Create Automation" }).click();
+  await expect(dashboard.getByText("Report only **new** items.")).toBeVisible();
+  expect(await ipcCalls(page, "agent_automation_save")).toHaveLength(1);
+  await dashboard.getByRole("button", { name: "Edit Automation" }).click();
+  const editDialog = page.getByRole("dialog", { name: "Edit Automation" });
+  await editDialog.getByRole("button", { name: "Open in Editor" }).click();
+  await expect(source).toBeFocused();
+  await page.keyboard.type("Discard this.");
+  await expect(source).toContainText("Discard this.");
+  await page.getByRole("button", { name: "Back to Automation" }).click();
+  await expect(editDialog.getByLabel("Prompt Instructions")).toHaveValue(/Discard this\./);
+  await page.keyboard.press("Escape");
+  const discard = page.getByRole("dialog", { name: "Unsaved prompt changes" });
+  await expect(discard).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(editDialog.getByLabel("Prompt Instructions")).toHaveValue(/Discard this\./);
+  await editDialog.getByRole("button", { name: "Cancel" }).click();
+  await discard.getByRole("button", { name: "Discard Changes" }).click();
+  await dashboard.getByRole("button", { name: "Edit Automation" }).click();
+  await expect(editDialog.getByLabel("Prompt Instructions")).toHaveValue("Report only **new** items.");
+  expect(await ipcCalls(page, "agent_automation_save")).toHaveLength(1);
+});
+
+test("keeps a prompt draft on a second request and remembers its layout separately from Markdown files", async ({
+  workbench: page,
+  browserName,
+}) => {
+  await openFromTree(page, "README.md");
+  const editorOnly = page.getByRole("button", { name: "Editor Only", exact: true });
+  await editorOnly.click();
+  const create = () =>
+    page.evaluate(async () => {
+      const actions = "/src/platform/actions.ts";
+      await (await import(/* @vite-ignore */ actions)).executeAction("agents.newAutomation");
+    });
+  const dialog = page.getByRole("dialog", { name: "New Automation" });
+  const open = dialog.getByRole("button", { name: "Open in Editor" });
+  const previewOnly = page.getByRole("button", { name: "Preview Only", exact: true });
+  await create();
+  await expect(dialog.getByLabel("Name", { exact: true })).toBeFocused();
+  for (let i = 0; i < 8 && !(await open.evaluate((el) => el === document.activeElement)); i++) {
+    // On macOS WebKit, Option-Tab includes buttons when full keyboard access is off.
+    await page.keyboard.press(browserName === "webkit" && process.platform === "darwin" ? "Alt+Tab" : "Tab");
+  }
+  await expect(open).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.getByLabel("Rich Markdown editor")).toBeFocused();
+  await page.keyboard.insertText("/release_notes");
+  await page.keyboard.press("Meta+w");
+  await expect(open).toBeFocused();
+  await expect(dialog.getByLabel("Prompt Instructions")).toHaveValue("/release_notes");
+  await page.keyboard.press("Enter");
+  await expect(page.getByLabel("Rich Markdown editor")).toBeFocused();
+  await previewOnly.click();
+  await expect(page.getByRole("document", { name: "Markdown preview" })).toHaveText("/release_notes");
+  await create();
+  await expect(dialog.getByLabel("Prompt Instructions")).toHaveValue("/release_notes");
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await page.getByRole("button", { name: "Discard Changes" }).click();
+  await expect(editorOnly).toHaveAttribute("aria-pressed", "true");
+  await create();
+  await expect(dialog.getByLabel("Prompt Instructions")).toHaveValue("");
+  await open.click();
+  await expect(previewOnly).toHaveAttribute("aria-pressed", "true");
+});
+
 test("supports SameTask rolling continuity, NeedsInput approval flow, and sidebar automated-run visibility filters", async ({
   workbench: page,
 }) => {
@@ -666,7 +782,7 @@ test("supports SameTask rolling continuity, NeedsInput approval flow, and sideba
   await expect(taskTree.locator('[data-tree-key="g:automated"]')).toHaveCount(0);
 });
 
-test("running composer replaces Send with Stop and keeps the Agents header focused", async ({
+test("running composer keeps Stop dedicated alongside Queue and keeps the Agents header focused", async ({
   workbench: page,
 }, testInfo) => {
   await page.setViewportSize({ width: 1280, height: 840 });
@@ -694,12 +810,10 @@ test("running composer replaces Send with Stop and keeps the Agents header focus
   await page.getByRole("textbox", { name: "Message" }).fill("Follow up");
   const queue = page.getByRole("button", { name: "Queue", exact: true });
   await expect(queue).toBeEnabled();
-  await expect(stop).toHaveCount(0);
-  const after = (await queue.boundingBox())!;
+  await expect(stop).toBeEnabled();
+  const after = (await stop.boundingBox())!;
   expect(after.x).toBeCloseTo(before.x, 0);
   expect(after.width).toBeCloseTo(before.width, 0);
-  await page.getByRole("button", { name: "Message Actions" }).click();
-  await expect(page.getByRole("menuitem", { name: "Stop", exact: true })).toBeVisible();
 });
 
 test("opens persistent automation scheduling directly from a new agent task", async ({ workbench: page }) => {
@@ -714,9 +828,10 @@ test("opens persistent automation scheduling directly from a new agent task", as
 
   const composer = page.getByRole("textbox", { name: "Message", exact: true });
   await composer.fill("Review the weekly changelog");
-  const clock = page.getByRole("button", { name: "New Agent Automation…" });
-  await expect(clock).toBeVisible();
-  await clock.click();
+  await page.getByRole("button", { name: "Add Context", exact: true }).click();
+  const automate = page.getByRole("menuitem", { name: "New Agent Automation…", exact: true });
+  await expect(automate).toBeVisible();
+  await automate.click();
   const dialog = page.getByRole("dialog", { name: "New Automation" });
   await expect(dialog).toBeVisible();
   await expect(dialog.getByLabel("Prompt Instructions")).toHaveValue("Review the weekly changelog");
@@ -741,11 +856,12 @@ test("schedules in-session Send Later, /loop recurring prompts, and /automate fr
   const composerBox = page.getByRole("textbox", { name: "Message" });
   await expect(composerBox).toBeVisible();
 
-  // 1) Type a message and schedule via the clock menu ("Send in 15 minutes")
+  // 1) Type a message and schedule via the Add Context › Schedule submenu ("Send in 15 minutes")
   await composerBox.click();
   await page.keyboard.type("Verify staging deployment health");
-  await page.getByRole("button", { name: "Schedule or Loop Message" }).click();
-  await page.getByRole("menuitem", { name: "Send in 15 minutes" }).click();
+  await page.getByRole("button", { name: "Add Context", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Schedule or Loop Message", exact: true }).hover();
+  await page.getByRole("menuitem", { name: "Send in 15 minutes", exact: true }).click();
 
   const strip = page.getByTestId("session-schedule-strip");
   await expect(strip).toBeVisible();
@@ -1210,7 +1326,7 @@ test("requires McpConfirmHost confirmation even when MCP brave mode is enabled a
   await expect(provenance).toContainText("#4");
 
   // Expand the collapsed process group inside the visible scheduled run session, then expand the failed tool entry
-  const processGroup = page.locator("summary", { hasText: /^Read 1 file · 1 other tool call$/ });
+  const processGroup = page.locator("summary:visible", { hasText: /Read 1 file · 1 other tool call/ });
   await expect(processGroup).toBeVisible();
   await processGroup.click();
 

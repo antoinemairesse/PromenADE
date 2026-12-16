@@ -35,6 +35,8 @@ export interface GitSettingsValid {
   inlineBlame: boolean;
   inlineBlameClickable: boolean;
   showBranchInProjectView: boolean;
+  /** Also show incoming/outgoing commit counts and the working-tree marker beside the branch. */
+  showSyncDetailsInProjectView: boolean;
   syncBranchOperations: boolean;
   executable: string;
   cloneSubmodules: boolean;
@@ -148,6 +150,8 @@ export interface BuildSettingsValid {
   focusToolWindow: BuildToolWindowWhen;
   /** Build an Xcode project in the background until it has a build log for code insight. */
   xcodeIndexBuild: boolean;
+  /** Extra javac arguments for projects built from their Project Structure. */
+  javacOptions: string;
 }
 
 export interface ConsoleSettingsValid {
@@ -218,6 +222,7 @@ export interface TerminalSettingsValid {
   shellPath: string;
   tabName: string;
   appTitleAsTabName: TerminalAppTitle;
+  keepSshTabName: boolean;
   audibleBell: boolean;
   closeOnExit: boolean;
   mouseReporting: boolean;
@@ -337,7 +342,8 @@ export const DEFAULT_WORKFLOW: WorkflowSettings = {
       annotate: { ignoreWhitespace: true, movement: "none" },
       inlineBlame: false,
       inlineBlameClickable: true,
-      showBranchInProjectView: false,
+      showBranchInProjectView: true,
+      showSyncDetailsInProjectView: false,
       syncBranchOperations: true,
       executable: "",
       cloneSubmodules: true,
@@ -403,9 +409,10 @@ export const DEFAULT_WORKFLOW: WorkflowSettings = {
     svn: { executable: "", interactive: true, useCustomConfigDir: false, configDir: "", branchConfigurations: {} },
   },
   build: {
-    openToolWindow: "always",
+    openToolWindow: "onError",
     focusToolWindow: "never",
     xcodeIndexBuild: true,
+    javacOptions: "",
   },
   console: {
     softWrap: false,
@@ -463,6 +470,7 @@ export const DEFAULT_WORKFLOW: WorkflowSettings = {
     shellPath: "",
     tabName: "Local",
     appTitleAsTabName: "running",
+    keepSshTabName: false,
     audibleBell: true,
     closeOnExit: true,
     mouseReporting: true,
@@ -537,6 +545,7 @@ export function validateVcs(raw: unknown): VcsSettingsValid {
       inlineBlame: bool(g.inlineBlame, d.git.inlineBlame),
       inlineBlameClickable: bool(g.inlineBlameClickable, d.git.inlineBlameClickable),
       showBranchInProjectView: bool(g.showBranchInProjectView, d.git.showBranchInProjectView),
+      showSyncDetailsInProjectView: bool(g.showSyncDetailsInProjectView, d.git.showSyncDetailsInProjectView),
       syncBranchOperations: bool(g.syncBranchOperations, d.git.syncBranchOperations),
       executable: text(g.executable, d.git.executable).trim(),
       cloneSubmodules: bool(g.cloneSubmodules, d.git.cloneSubmodules),
@@ -639,6 +648,7 @@ export function validateBuild(raw: unknown): BuildSettingsValid {
     openToolWindow: oneOf(v.openToolWindow, when, d.openToolWindow),
     focusToolWindow: oneOf(v.focusToolWindow, when, d.focusToolWindow),
     xcodeIndexBuild: bool(v.xcodeIndexBuild, d.xcodeIndexBuild),
+    javacOptions: text(v.javacOptions, d.javacOptions),
   };
 }
 
@@ -737,6 +747,7 @@ export function validateTerminal(raw: unknown): TerminalSettingsValid {
     shellPath: text(v.shellPath, d.shellPath).trim(),
     tabName: nonEmpty(v.tabName, d.tabName),
     appTitleAsTabName: oneOf(v.appTitleAsTabName, ["running", "always", "off"] as const, d.appTitleAsTabName),
+    keepSshTabName: bool(v.keepSshTabName, d.keepSshTabName),
     audibleBell: bool(v.audibleBell, d.audibleBell),
     closeOnExit: bool(v.closeOnExit, d.closeOnExit),
     mouseReporting: bool(v.mouseReporting, d.mouseReporting),
@@ -859,6 +870,19 @@ export async function setConsoleSoftWrap(softWrap: boolean): Promise<void> {
   useProject.setState({
     settings: await call(commands.settingsSet("global", "console.softWrap", JSON.stringify(softWrap))),
   });
+}
+
+/**
+ * Settings › Version Control › Confirmation › Open diff as editor tab, written by the diff
+ * viewer's settings menu. Writes the global client layer and updates a conflicting project override
+ * so the choice takes effect at once across the main and diff windows.
+ */
+export async function setDiffAsEditorTab(asEditorTab: boolean): Promise<void> {
+  let settings = await call(commands.settingsSet("global", "vcs.diffAsEditorTab", JSON.stringify(asEditorTab)));
+  if (validateWorkflow(settings).vcs.diffAsEditorTab !== asEditorTab) {
+    settings = await call(commands.settingsSet("project", "vcs.diffAsEditorTab", JSON.stringify(asEditorTab)));
+  }
+  useProject.setState({ settings });
 }
 
 /** React hook over one section, e.g. `useWorkflowSettings((s) => s.terminal)`. */

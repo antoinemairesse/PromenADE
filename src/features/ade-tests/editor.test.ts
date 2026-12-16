@@ -1,7 +1,7 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EditorView } from "@codemirror/view";
 import type { EditorDocContext } from "@/editor/api";
-import { setTestMode, testModeExtension } from "./editor";
+import { RESCAN_DELAY, setTestMode, testModeExtension } from "./editor";
 
 const TEXT = [
   "from shop.cart import Cart",
@@ -17,10 +17,11 @@ const TEXT = [
   "    assert cart.items == {}",
 ].join("\n");
 
-const ctx = (path: string) => ({ doc: 1, path, language: "python", uiMode: null, readOnly: false }) as EditorDocContext;
+const ctx = (path: string, large = false) =>
+  ({ doc: 1, path, language: "python", uiMode: null, readOnly: false, large }) as EditorDocContext;
 let view: EditorView;
-const open = (path = "/r/tests/test_cart.py") => {
-  view = new EditorView({ doc: TEXT, extensions: testModeExtension(ctx(path)), parent: document.body });
+const open = (path = "/r/tests/test_cart.py", large = false) => {
+  view = new EditorView({ doc: TEXT, extensions: testModeExtension(ctx(path, large)), parent: document.body });
 };
 const summaries = () => [...view.dom.querySelectorAll(".ade-test-summary-text")].map((e) => e.textContent);
 const shownLines = () => [...view.dom.querySelectorAll(".cm-line")].map((e) => e.textContent);
@@ -30,6 +31,7 @@ beforeEach(() => {
   setTestMode(true);
 });
 afterEach(() => {
+  vi.useRealTimers();
   view?.destroy();
   document.body.replaceChildren();
   setTestMode(false);
@@ -63,12 +65,22 @@ describe("test mode in the editor", () => {
     expect(localStorage.getItem("promenade.testMode")).toBe("on");
   });
 
-  it("keeps the summaries up to date as the file is edited", () => {
+  it("keeps the summaries up to date as the file is edited, once typing pauses", () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     open();
     view.dispatch({
       changes: { from: TEXT.indexOf("test_total_sums"), to: TEXT.indexOf("_every_item"), insert: "test_sum" },
     });
+    // Not read again on each keystroke: the folds follow the edit meanwhile.
+    expect(summaries()[0]).toBe("total sums every item");
+    expect(shownLines()).not.toContain("    cart = Cart()");
+    vi.advanceTimersByTime(RESCAN_DELAY);
     expect(summaries()[0]).toBe("sum every item");
+  });
+
+  it("leaves files past the code insight limit alone", () => {
+    open(undefined, true);
+    expect(summaries()).toEqual([]);
   });
 
   it("leaves other files alone", () => {

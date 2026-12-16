@@ -110,6 +110,29 @@ async fn annotate_code_asks_the_window_with_the_file_resolved() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn annotate_code_batch_resolves_the_file_of_every_note() {
+    let h = Harness::new();
+    let notes = json!([
+        {"filePath":"src/a.txt","line":1,"text":"first"},
+        {"filePath":"src/b.txt","line":2,"endLine":3,"text":"second"}
+    ]);
+    let (result, requests) = h.call("annotate_code_batch", json!({"notes": notes}), Some("2 notes added.")).await;
+    assert_eq!(result.unwrap(), "2 notes added.");
+    let [McpUiRequest::Promenade { tool, args }] = requests.as_slice() else { panic!("{requests:?}") };
+    assert_eq!(tool, "annotate_code_batch");
+    assert_eq!(args["notes"][0]["filePath"], h.ui_path("src/a.txt"));
+    assert_eq!(args["notes"][1]["filePath"], h.ui_path("src/b.txt"));
+
+    let bad =
+        json!({"notes":[{"filePath":"src/a.txt","line":1,"text":"x"},{"filePath":"src/nope.txt","line":1,"text":"y"}]});
+    let (result, after) = h.call("annotate_code_batch", bad, None).await;
+    let error = result.unwrap_err();
+    assert!(error.contains("notes[1]") && error.contains("src/nope.txt doesn't exist"), "{error}");
+    // The requests are those of the whole test: the bad call asked the window nothing more.
+    assert_eq!(after.len(), requests.len());
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_missing_file_fails_without_asking_the_window() {
     let h = Harness::new();
     let (result, requests) =
@@ -151,10 +174,20 @@ async fn show_review_plan_resolves_the_places_of_risks_and_questions() {
     assert_eq!(args["risks"][0]["line"], 2);
     assert!(args["risks"][1].get("filePath").is_none());
     assert_eq!(args["questions"][0]["filePath"], h.ui_path("src/b.txt"));
+}
 
-    let bad = json!({"files": [], "risks": [{"text":"x","filePath":"src/nope.txt"}]});
-    let (result, _) = h.call("show_review_plan", bad, None).await;
-    assert!(result.unwrap_err().contains("src/nope.txt doesn't exist"));
+#[tokio::test(flavor = "multi_thread")]
+async fn show_review_plan_takes_a_file_the_merge_request_deletes() {
+    let h = Harness::new();
+    let plan = json!({
+        "files": [{"path":"src/gone.txt","risk":"medium","summary":"removed"}],
+        "risks": [{"text":"Still imported elsewhere?","filePath":"src/gone.txt"}]
+    });
+    let (result, requests) = h.call("show_review_plan", plan, None).await;
+    assert_eq!(result.unwrap(), "Done");
+    let [McpUiRequest::Promenade { args, .. }] = requests.as_slice() else { panic!("{requests:?}") };
+    assert_eq!(args["files"][0]["path"], h.ui_path("src/gone.txt"));
+    assert_eq!(args["risks"][0]["filePath"], h.ui_path("src/gone.txt"));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -170,7 +203,9 @@ async fn task_tools_pass_their_arguments_through() {
 async fn the_tools_are_listed_with_their_schemas() {
     let h = Harness::new();
     let tools = Registry::new(h.host.clone()).tools(&h.root).unwrap();
-    for name in ["show_review_plan", "annotate_code", "clear_annotations", "show_tasks", "update_task"] {
+    for name in
+        ["show_review_plan", "annotate_code", "annotate_code_batch", "clear_annotations", "show_tasks", "update_task"]
+    {
         let tool = tools.iter().find(|t| t.name == name).unwrap_or_else(|| panic!("{name} missing"));
         assert!(tool.read_only, "{name} changes no file");
     }

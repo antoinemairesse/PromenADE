@@ -18,16 +18,18 @@ import {
 } from "@/platform/workflowSettings";
 import { Button, Checkbox, IconButton, Input, Menu, type SelectOption, T } from "@/ui";
 import { FormGroup, NumberInput, Row, SearchLabel, Section, Select, SettingSelect, Toggle } from "../components/Form";
-import { useLabelMatch, useSetting } from "../components/context";
+import { useLabelMatch, usePageContext, useSetting, useSettingsFormFor } from "../components/context";
 import { selectPage, setQuery } from "../model/staging";
 import { MirrorPrefixRow } from "./DownloadSources";
-import type { PageSpec } from "./spec";
+import { ReadAloudVoice } from "./ReadAloudVoice";
+import type { OptionSpec, PageSpec } from "./spec";
 import { BoundToggle, Grid, PageLink, TableEditor } from "./workflowControls";
 import styles from "./Workflow.module.css";
 import terminalStyles from "./TerminalSettings.module.css";
 import { tx } from "@/platform/i18n";
 import { DEFAULT_WORKFLOW, TERMINAL_MAX_FPS_OPTIONS } from "@/platform/workflowSettings";
 import { DEFAULT_SETTINGS } from "../model/schema";
+import { updateWebSettings, useWebSettings } from "@/features/web/settings";
 
 export const TOOLS_GROUP = "Tools";
 
@@ -43,6 +45,13 @@ const APP_TITLE_OPTIONS = [
 const WHILE_RUNNING_OPTIONS = [
   { value: "queue", label: "Queues the message for after the turn" },
   { value: "steer", label: "Sends it into the turn" },
+];
+const READ_ALOUD_SPEED_OPTIONS = [
+  { value: "slow", label: "Slow (0.8×)" },
+  { value: "normal", label: "Normal" },
+  { value: "fast", label: "Fast (1.25×)" },
+  { value: "faster", label: "Faster (1.5×)" },
+  { value: "fastest", label: "Fastest (2×)" },
 ];
 const NETWORK_RETRY_WINDOW_OPTIONS = [
   { value: "off", label: "Off (ask to resume)" },
@@ -245,6 +254,7 @@ function TerminalOptions() {
         <Grid
           left={
             <>
+              <BoundToggle k="terminal.keepSshTabName" label="Keep SSH connection name as tab name" />
               <BoundToggle k="terminal.audibleBell" label="Audible bell" />
               <BoundToggle k="terminal.closeOnExit" label="Close session when it ends" />
               <BoundToggle k="terminal.mouseReporting" label="Mouse reporting" />
@@ -299,6 +309,11 @@ function TerminalFont() {
   const [lineHeight, setLineHeight] = useSetting<number>("terminal.lineHeight");
   const [fallback, setFallback] = useSetting<string>("terminal.fallbackFontFamily");
   const [columnWidth, setColumnWidth] = useSetting<number>("terminal.columnWidth");
+  // With "Use editor font" the terminal draws with Editor › Font's family and size, and its
+  // fallback unless the terminal names its own: the disabled fields show them.
+  const [editorFamily] = useSetting<string>("editor.fontFamily");
+  const [editorSize] = useSetting<number>("editor.fontSize");
+  const [editorFallback] = useSetting<string>("editor.fallbackFont");
   const matched = useLabelMatch("Use editor font");
   const monoMatched = useLabelMatch("Show only monospaced fonts");
   const [monoSetting, setMonoOnly] = useSetting<boolean>("editor.onlyMonospacedFonts");
@@ -315,10 +330,10 @@ function TerminalFont() {
         </span>
       </div>
       <div className={terminalStyles.families}>
-        <Row label="Font" stacked>
+        <Row label="Font" stacked disabled={useEditor}>
           <span className={terminalStyles.fontPicker}>
             <FontPicker
-              value={family}
+              value={useEditor ? editorFamily : family}
               onChange={setFamily}
               monoOnly={monoOnly}
               disabled={useEditor}
@@ -336,17 +351,24 @@ function TerminalFont() {
           </span>
         </Row>
         <Row label="Fallback font" stacked hint="Used for characters the main font lacks.">
-          <FontPicker value={fallback} onChange={setFallback} allowEmpty label="Terminal fallback font" />
+          <FontPicker
+            value={fallback}
+            onChange={setFallback}
+            allowEmpty
+            label="Terminal fallback font"
+            defaultFamily={useEditor && editorFallback ? editorFallback : undefined}
+          />
         </Row>
       </div>
       <div className={terminalStyles.metrics}>
-        <Row label="Size">
+        <Row label="Size" disabled={useEditor}>
           <NumberInput
-            value={size}
+            value={useEditor ? editorSize : size}
             onChange={setSize}
             {...L.terminalFontSize}
             step={1}
             unit="px"
+            disabled={useEditor}
             aria-label="Terminal font size"
           />
         </Row>
@@ -381,6 +403,18 @@ function ChatTextFont() {
   const [family, setFamily] = useSetting<string>("agents.chatFontFamily");
   const [fallback, setFallback] = useSetting<string>("agents.chatFontFallback");
   const [size, setSize] = useSetting<number>("agents.chatFontSize");
+  // With "Use interface font" the chat draws with Appearance's font: the disabled fields show it.
+  const [customUi] = useSetting<boolean>("appearance.useCustomFont");
+  const [uiFamily] = useSetting<string>("appearance.uiFontFamily");
+  const [uiFallback] = useSetting<string>("appearance.uiFontFallback");
+  const [uiSize] = useSetting<number>("appearance.uiFontSize");
+  const ui = customUi
+    ? { family: uiFamily, fallback: uiFallback, size: uiSize }
+    : {
+        family: DEFAULT_SETTINGS.appearance.uiFontFamily,
+        fallback: DEFAULT_SETTINGS.appearance.uiFontFallback,
+        size: DEFAULT_SETTINGS.appearance.uiFontSize,
+      };
   const matched = useLabelMatch("Use interface font");
   return (
     <>
@@ -396,7 +430,7 @@ function ChatTextFont() {
       <div className={terminalStyles.families}>
         <Row label="Font" stacked disabled={useUi}>
           <FontPicker
-            value={family}
+            value={useUi ? ui.family : family}
             onChange={setFamily}
             disabled={useUi}
             label="Chat font"
@@ -404,13 +438,19 @@ function ChatTextFont() {
           />
         </Row>
         <Row label="Fallback font" stacked hint="Used for characters the main font lacks." disabled={useUi}>
-          <FontPicker value={fallback} onChange={setFallback} allowEmpty disabled={useUi} label="Chat fallback font" />
+          <FontPicker
+            value={useUi ? ui.fallback : fallback}
+            onChange={setFallback}
+            allowEmpty
+            disabled={useUi}
+            label="Chat fallback font"
+          />
         </Row>
       </div>
       <div className={terminalStyles.metrics}>
         <Row label="Size" disabled={useUi}>
           <NumberInput
-            value={size}
+            value={useUi ? ui.size : size}
             onChange={setSize}
             {...L.agentChatFontSize}
             step={1}
@@ -788,6 +828,28 @@ function ExternalToolsEditor() {
   );
 }
 
+const dictationOptions: OptionSpec[] = import.meta.env.VITE_OPENIDEA_PHONE
+  ? []
+  : [
+      {
+        kind: "toggle",
+        key: "agents.dictationButton",
+        label: "Show the dictation button in the prompt",
+        hint: "Starts the system's dictation on macOS and Windows. Its language and shortcut are set in the system's keyboard settings.",
+      },
+    ];
+
+function BrowserPopupOption() {
+  const page = usePageContext();
+  const form = useSettingsFormFor(page.pageId, page.scope);
+  const saved = useWebSettings((s) => s.showBrowserPopup);
+  const popup = form.useExternal("showBrowserPopup", saved, async (value) => {
+    updateWebSettings({ showBrowserPopup: value });
+    return value;
+  });
+  return <Toggle label="Show browser popup in the editor" checked={popup.value} onChange={popup.set} />;
+}
+
 export const TOOLS_PAGES: PageSpec[] = [
   {
     id: "tools.database",
@@ -856,6 +918,7 @@ export const TOOLS_PAGES: PageSpec[] = [
             kind: "custom",
             label: "Audible bell",
             keywords: [
+              "Keep SSH connection name as tab name",
               "Close session when it ends",
               "Mouse reporting",
               "Copy to clipboard on selection",
@@ -951,6 +1014,12 @@ export const TOOLS_PAGES: PageSpec[] = [
       "offline",
       "width",
       "font",
+      "voice",
+      ...(import.meta.env.VITE_OPENIDEA_PHONE ? [] : ["dictation", "microphone"]),
+      "read aloud",
+      "speech",
+      "text to speech",
+      "tts",
     ],
     sections: [
       {
@@ -991,6 +1060,30 @@ export const TOOLS_PAGES: PageSpec[] = [
         ],
       },
       {
+        title: "Voice",
+        options: [
+          ...dictationOptions,
+          {
+            kind: "custom",
+            label: "Read Aloud voice",
+            keywords: ["voice", "speech", "text to speech", "tts", "Automatic", "Preview"],
+            component: ReadAloudVoice,
+          },
+          {
+            kind: "select",
+            key: "agents.readAloudSpeed",
+            label: "Reading speed",
+            options: READ_ALOUD_SPEED_OPTIONS,
+          },
+          {
+            kind: "toggle",
+            key: "agents.readRepliesAloud",
+            label: "Read replies aloud when they finish",
+            hint: "In the task you're looking at.",
+          },
+        ],
+      },
+      {
         title: "Conversation",
         options: [
           {
@@ -1020,14 +1113,14 @@ export const TOOLS_PAGES: PageSpec[] = [
         ],
       },
       {
-        title: "Shown in the Task Header",
+        title: "Session Info",
         options: [
           { kind: "toggle", key: "agents.showContextUsage", label: "Context window usage" },
           {
             kind: "toggle",
             key: "agents.showUsageLimits",
             label: "Usage limits",
-            hint: "5-hour and weekly limits, when the agent reports them (Claude Code).",
+            hint: "Show subscription limits reported by the agent in chat.",
           },
           {
             kind: "toggle",
@@ -1127,6 +1220,57 @@ export const TOOLS_PAGES: PageSpec[] = [
             key: "toolDownloads.configuredRegistriesOnly",
             label: "Use only the configured package registries",
             hint: "For a company registry such as Nexus or Artifactory: installing tools and agents never retries against the public npm registry when the configured one refuses or misses a package, and the IDE fetches nothing from Maven Central, npm, PyPI or crates.io itself (the JUnit launcher, dependency version completion).",
+          },
+        ],
+      },
+    ],
+  },
+  {
+    id: "tools.mobilePairing",
+    title: "Mobile Pairing",
+    group: TOOLS_GROUP,
+    order: 591,
+    keywords: ["phone", "mobile", "pair", "pairing", "relay", "iroh", "qr", "ios", "android", "self-hosted"],
+    sections: [
+      {
+        title: "Pairing Relay",
+        options: [
+          {
+            kind: "text",
+            key: "mobile.relayUrls",
+            label: "Relay URLs",
+            placeholder: "https://relay.example:3340",
+            hint: "Relay servers that phones and this computer pair through, separated by commas. Defaults to the built-in relay (https://122.51.164.233); run your own relay to cut latency or when the built-in one is unreachable. The server and the phone read their own configuration. Takes effect after a restart.",
+          },
+        ],
+      },
+    ],
+  },
+  {
+    id: "tools.webBrowsers",
+    title: "Web Browsers and Preview",
+    group: TOOLS_GROUP,
+    order: 607,
+    keywords: [
+      "browser",
+      "browsers",
+      "popup",
+      "floating",
+      "preview",
+      "html",
+      "editor",
+      "toolbar",
+      "bar",
+      "open in browser",
+    ],
+    sections: [
+      {
+        options: [
+          {
+            kind: "custom",
+            label: "Show browser popup in the editor",
+            keywords: ["floating browser bar", "browser popup", "HTML editor", "preview button"],
+            component: BrowserPopupOption,
           },
         ],
       },

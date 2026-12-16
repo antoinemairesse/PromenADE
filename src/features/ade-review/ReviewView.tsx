@@ -12,7 +12,7 @@ import { executeAction } from "@/platform/actions";
 import { tx } from "@/platform/i18n";
 import { useProject } from "@/platform/project";
 import { Button, Checkbox, EmptyState, Icon, IconButton, Spinner, T, fileIconName } from "@/ui";
-import { editorService, useToolWindowShown } from "@/workbench/contributions";
+import { editorService, usePaneShown } from "@/workbench/contributions";
 import { samePath, type ReviewFile } from "./model";
 import { chooseTarget } from "./target";
 import { startReview, useReview } from "./store";
@@ -38,6 +38,11 @@ const KIND_COLOR: Record<ChangeKind, string> = {
   conflicted: "var(--vcs-conflict)",
   ignored: "var(--vcs-ignored)",
 };
+
+/** Rows shown at first, and added by "Show more". */
+const ROWS_STEP = 300;
+/** Past this many files, the review asks whether the target branch is the right one. */
+const MANY_FILES = 1000;
 
 const questionsLabel = (count: number) => (count === 1 ? tx("1 question") : tx`${count} questions`);
 
@@ -150,7 +155,7 @@ function FileRow({
 
 export function ReviewView() {
   const project = useProject((s) => s.project);
-  const { active, status, target, files, error, root } = useReview();
+  const { active, status, target, files, error, root, resolving, reloading } = useReview();
   const marks = useViewed((s) => (s.root === root ? s.marks : null));
   const viewedCount = marks ? files.filter((f) => f.rel in marks).length : 0;
   const current = useEditorRegistry((s) => s.active?.ctx.path ?? null);
@@ -164,12 +169,14 @@ export function ReviewView() {
   const commenting = useJobs((s) => !!s.jobs.comments);
   const language = useReviewLanguage((s) => s.language);
   const ideMcp = useIdeMcp();
-  const shown = useToolWindowShown();
+  const shown = usePaneShown();
   const isGit = !!project?.isGit;
   useEffect(() => {
     if (shown && isGit && !active) void startReview();
   }, [shown, isGit, active]);
   const [showTrivial, setShowTrivial] = useState(false);
+  // A large merge request lists its files a few hundred at a time: thousands of rows freeze the window.
+  const [shownRows, setShownRows] = useState(ROWS_STEP);
   const groups = groupFiles(files, plan);
   const trivial = groups.trivial;
   const explainedOf = (path: string): readonly [number, number] | null => {
@@ -200,14 +207,22 @@ export function ReviewView() {
     <div className={styles.view}>
       <div className={styles.header}>
         <span className={styles.summary}>
-          {target ? tx`${files.length} files changed against ${target}` : tx("Looking for the target branch…")}
+          {status === "ready" && target
+            ? tx`${files.length} files changed against ${target}`
+            : status === "error"
+              ? error === "noTarget"
+                ? tx("No target branch found")
+                : tx("The review could not be loaded")
+              : resolving
+                ? tx`Loading the changes against ${resolving}…`
+                : tx("Looking for the target branch…")}
         </span>
         {files.length > 0 && (
           <span className={styles.progress} data-done={viewedCount === files.length || undefined}>
             {tx`${viewedCount}/${files.length} viewed`}
           </span>
         )}
-        {status === "loading" && <Spinner size={14} />}
+        {(status === "loading" || reloading) && <Spinner size={14} />}
         <IconButton icon="toolwindow-agents" action="promenade.review.ai" />
         <IconButton icon="refresh" action="promenade.review.refresh" />
         <IconButton icon="branch" action="promenade.review.setTarget" />
@@ -283,9 +298,26 @@ export function ReviewView() {
               </button>
             </section>
           )}
+          {files.length > MANY_FILES && (
+            <div className={styles.manyFiles} role="note">
+              <span className={styles.manyFilesText}>
+                <Icon name="warning" size={14} />
+                <span>{tx`${files.length} files changed: is ${target ?? ""} the right target branch?`}</span>
+              </span>
+              <button type="button" className={styles.mcpOn} onClick={() => void chooseTarget()}>
+                {tx("Choose Target Branch…")}
+              </button>
+            </div>
+          )}
           <ul className={styles.list} aria-label={tx("Changed files")}>
-            {groups.code.map(row)}
+            {groups.code.slice(0, shownRows).map(row)}
           </ul>
+          {groups.code.length > shownRows && (
+            <button type="button" className={styles.fold} onClick={() => setShownRows((n) => n + ROWS_STEP)}>
+              <Icon name="chevron-down" size={14} />
+              {tx`Show ${Math.min(ROWS_STEP, groups.code.length - shownRows)} more (${groups.code.length - shownRows} left)`}
+            </button>
+          )}
           {trivial.length > 0 && (
             <>
               <button
@@ -299,7 +331,7 @@ export function ReviewView() {
               </button>
               {showTrivial && (
                 <ul className={styles.list} aria-label={tx("Trivial changes")}>
-                  {trivial.map(row)}
+                  {trivial.slice(0, shownRows).map(row)}
                 </ul>
               )}
             </>
@@ -308,7 +340,7 @@ export function ReviewView() {
             <>
               <div className={styles.group}>{tx`Tests (${groups.tests.length})`}</div>
               <ul className={styles.list} aria-label={tx("Tests")}>
-                {groups.tests.map(row)}
+                {groups.tests.slice(0, shownRows).map(row)}
               </ul>
             </>
           )}

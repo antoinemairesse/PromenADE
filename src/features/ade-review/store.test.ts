@@ -5,7 +5,10 @@ const mocks = vi.hoisted(() => ({
   diff: vi.fn(),
   status: vi.fn(),
   fileAt: vi.fn(),
+  branchInfo: vi.fn(),
+  mergeRequestOfBranch: vi.fn(),
 }));
+vi.mock("@/features/ade-gitlab/store", () => ({ mergeRequestOfBranch: mocks.mergeRequestOfBranch }));
 const ok = <T>(data: T) => Promise.resolve({ status: "ok" as const, data });
 const err = (message: string) => Promise.resolve({ status: "error" as const, error: { kind: "notFound", message } });
 
@@ -19,6 +22,7 @@ vi.mock("@/platform/ipc", async (original) => {
       vcsDiffWithWorktree: mocks.diff,
       vcsStatus: mocks.status,
       vcsFileAt: mocks.fileAt,
+      vcsBranchInfo: mocks.branchInfo,
     },
   };
 });
@@ -42,6 +46,8 @@ beforeEach(() => {
     ok([{ path: "/repo/src/new.ts", relPath: "src/new.ts", staged: null, unstaged: "untracked", renamedFrom: null }]),
   );
   mocks.fileAt.mockImplementation(() => ok("base text\n"));
+  mocks.branchInfo.mockImplementation(() => ok({ head: "feature/x", upstream: "origin/feature/x" }));
+  mocks.mergeRequestOfBranch.mockResolvedValue(null);
 });
 
 afterEach(() => {
@@ -56,6 +62,38 @@ describe("review store", () => {
     expect(s).toMatchObject({ active: true, status: "ready", target: "origin/main", base: "base1" });
     expect(mocks.diff).toHaveBeenCalledWith(null, "base1");
     expect(s.files.map((f) => `${f.rel}:${f.kind}`)).toEqual(["src/a.ts:modified", "src/new.ts:untracked"]);
+  });
+
+  it("tries the candidate branches one after the other, stopping at the first that exists", async () => {
+    await startReview();
+    expect(mocks.mergeBase.mock.calls.map((c) => c[2])).toEqual(["origin/HEAD", "origin/main"]);
+  });
+
+  it("compares with the target branch of the current branch's GitLab merge request", async () => {
+    mocks.mergeRequestOfBranch.mockResolvedValue({ iid: 7, targetBranch: "develop", webUrl: "" });
+    mocks.mergeBase.mockImplementation((_repo: unknown, _a: string, b: string) =>
+      b === "origin/develop" ? ok("baseDev") : ok("other"),
+    );
+    await startReview();
+    expect(mocks.mergeRequestOfBranch).toHaveBeenCalledWith("feature/x");
+    expect(useReview.getState()).toMatchObject({ status: "ready", target: "origin/develop", base: "baseDev" });
+    // Asked once per branch, not at each reload.
+    await loadReview();
+    expect(mocks.mergeRequestOfBranch).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the loaded review shown while it reloads", async () => {
+    await startReview();
+    const files = useReview.getState().files;
+    let during: string | null = null;
+    mocks.diff.mockImplementation(() => {
+      during = useReview.getState().status;
+      return ok([{ path: "src/a.ts", kind: "modified", oldPath: null }]);
+    });
+    await loadReview();
+    expect(during).toBe("ready");
+    // The same files: the same list, so nothing redraws.
+    expect(useReview.getState().files).toBe(files);
   });
 
   it("uses the target branch chosen for the project, and remembers it", async () => {

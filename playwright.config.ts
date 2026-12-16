@@ -26,6 +26,21 @@ export default defineConfig({
   },
   projects: [
     {
+      name: "webkit",
+      testMatch: [
+        "backgroundImage.spec.ts",
+        "paneHighlightDrag.spec.ts",
+        "customEditorTabSplit.spec.ts",
+        "markdownPreviewSelection.spec.ts",
+        "selectionDomDuringDrag.spec.ts",
+        "agentSelectionDrag.spec.ts",
+        "debugValueLayout.spec.ts",
+        "gitInlineBlameLayout.spec.ts",
+        "runConfigScrollbarGutter.spec.ts",
+      ],
+      use: { ...devices["Desktop Safari"], viewport: { width: 1400, height: 900 } },
+    },
+    {
       name: "chromium",
       use: {
         ...devices["Desktop Chrome"],

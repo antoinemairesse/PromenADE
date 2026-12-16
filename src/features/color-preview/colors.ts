@@ -18,7 +18,7 @@ export interface ColorMatch {
   to: number;
   text: string;
   format: ColorFormat;
-  /** A hex literal with its alpha first (`#AARRGGBB`, `#ARGB`), as XAML writes it. */
+  /** A hex literal in a language that writes alpha first, including when adding alpha to an opaque color. */
   argb?: boolean;
 }
 
@@ -34,7 +34,7 @@ const ALPHA_FIRST = new Set(["axaml"]);
 export function cssColor(color: ColorMatch): string {
   if (color.format === "int")
     return `#${(Number.parseInt(color.text.slice(2), 16) & 0xffffff).toString(16).padStart(6, "0")}`;
-  if (!color.argb) return color.text;
+  if (!color.argb || (color.text.length !== 5 && color.text.length !== 9)) return color.text;
   const digits = color.text.slice(1);
   const alpha = digits.length === 8 ? 2 : 1;
   return `#${digits.slice(alpha)}${digits.slice(0, alpha)}`;
@@ -53,7 +53,7 @@ const MIX_FUNCTION = String.raw`\bcolor-mix\(\s*in\b(?:[^()]|\([^()]*\))*\)`;
 // No lookbehind (WebKit before 16.4 can't parse it): a name's preceding character is checked in code.
 const COLOR_RE = new RegExp(
   `${FUNCTION}|${MODERN_FUNCTION}|${COLOR_FUNCTION}|${MIX_FUNCTION}|${HEX}|[a-zA-Z]{3,20}(?![\\w(-])`,
-  "g",
+  "gi",
 );
 /** Before a name, these make it part of a selector, variable or longer word (`.red`, `$white`, `off-white`). */
 const NAME_PREFIX = /[\w.#$@-]/;
@@ -63,13 +63,17 @@ const JAVA_INT =
   /\bnew\s+(?:(?:java\.awt|javax\.swing\.plaf)\.)?(?:Color|ColorUIResource)\s*\(\s*(0[xX][0-9a-fA-F]{1,8})\s*\)/g;
 
 /**
- * Whether `line` before `from` reads `property: value…` (`/:\s*(?:\S+\s+)*$/`). Only the text after
- * the last colon is tested: a line of markup has many words, and testing the whole prefix for each
- * was quadratic.
+ * Whether `line` before `from` reads `property: value…` (`/:\s*(?:\S+\s+)*$/`) within one
+ * declaration: a `;`, `{` or `}` after the colon starts the next one, whose property name is no value
+ * (`color: var(--a); background: …` must not read `background` as WebKit's system color). Only the
+ * text after the last colon is tested: a line of markup has many words, and testing the whole prefix
+ * for each was quadratic.
  */
 function afterPropertyColon(line: string, from: number): boolean {
   const colon = line.lastIndexOf(":", from - 1);
-  return colon >= 0 && /^\s*(?:\S+\s+)*$/.test(line.slice(colon + 1, from));
+  if (colon < 0) return false;
+  const value = line.slice(colon + 1, from);
+  return !/[;{}]/.test(value) && /^\s*(?:\S+\s+)*$/.test(value);
 }
 
 /** Global keywords and words that are valid colors but say nothing about one. */
@@ -107,7 +111,7 @@ export function findColors(line: string, language: string, isColorName: (word: s
         continue;
       if (!isColorName(text)) continue;
     } else if (format === "hex" && !looseHex && !/["'`]$/.test(line.slice(0, from))) continue;
-    const argb = format === "hex" && ALPHA_FIRST.has(language) && (text.length === 5 || text.length === 9);
+    const argb = format === "hex" && ALPHA_FIRST.has(language);
     out.push(
       argb ? { from, to: from + text.length, text, format, argb } : { from, to: from + text.length, text, format },
     );

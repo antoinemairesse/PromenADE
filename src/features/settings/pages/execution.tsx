@@ -23,6 +23,8 @@ const Toolchains = lazyPage("build.toolchains", () => import("./toolchains").the
 const GradlePage = lazyPage("build.gradle", () => import("../languages/LanguagePages").then((m) => m.GradlePage));
 const MavenPage = lazyPage("build.maven", () => import("../languages/LanguagePages").then((m) => m.MavenPage));
 
+const SbtPage = lazyPage("build.sbt", () => import("../languages/LanguagePages").then((m) => m.SbtPage));
+
 export const BUILD_GROUP = "Build, Execution, Deployment";
 
 const L = WORKFLOW_LIMITS;
@@ -206,6 +208,8 @@ export const EXECUTION_PAGES: PageSpec[] = [
       "before launch",
       "Xcode",
       "code insight",
+      "javac",
+      "Java Compiler",
     ],
     sections: [
       {
@@ -229,6 +233,18 @@ export const EXECUTION_PAGES: PageSpec[] = [
             key: "build.xcodeIndexBuild",
             label: "Build Xcode projects in the background for code insight",
             hint: "Until an Xcode project's first build, sourcekit-lsp can't resolve types from its other targets. Builds what Run builds, at low priority, once.",
+          },
+        ],
+      },
+      {
+        title: "Java Compiler",
+        options: [
+          {
+            kind: "text",
+            key: "build.javacOptions",
+            label: "Additional command line parameters",
+            placeholder: "-parameters -Xlint:unchecked",
+            hint: "Passed to javac when a project without Maven or Gradle builds from its Project Structure. Maven and Gradle projects take compiler arguments from their build files.",
           },
         ],
       },
@@ -292,6 +308,16 @@ export const EXECUTION_PAGES: PageSpec[] = [
     component: GradlePage,
   },
   {
+    id: "build.sbt",
+    projectScope: true,
+    defaultScope: "project",
+    title: "sbt",
+    group: BUILD_GROUP,
+    order: 359.5,
+    keywords: ["sbt home", "sbt launcher", "scala", "build.sbt"],
+    component: SbtPage,
+  },
+  {
     id: "build.maven",
     projectScope: true,
     defaultScope: "project",
@@ -326,6 +352,7 @@ export const EXECUTION_PAGES: PageSpec[] = [
       "SNAPSHOT",
       "-U",
       "Importing",
+      "Discover Maven projects automatically",
       "Automatically download sources",
     ],
     component: MavenPage,
@@ -401,7 +428,7 @@ export const EXECUTION_PAGES: PageSpec[] = [
               { value: "ask", label: "Ask" },
               { value: "never", label: "Never" },
             ],
-            hint: "Reload changed classes into running Java debug sessions after Build Project, Build Module, or Recompile succeeds.",
+            hint: "Reload changed classes into running Java debug sessions after Build Project, Build Module, or Recompile succeeds, and after saving a Java file while debugging with java-analyzer.",
           },
         ],
       },
@@ -516,7 +543,7 @@ export const EXECUTION_PAGES: PageSpec[] = [
             kind: "toggle",
             key: "debugger.skipLibraryCode",
             label: "Do not step into library scripts",
-            hint: "Python: only your code (justMyCode). JavaScript: skips node_modules and Node.js internals.",
+            hint: "Python: only your code (justMyCode). JavaScript: skips node_modules and Node.js internals. .NET: Just My Code; turned off, symbols for NuGet packages and the framework are downloaded from the Microsoft and NuGet symbol servers.",
           },
         ],
       },

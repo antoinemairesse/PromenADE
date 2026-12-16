@@ -210,20 +210,8 @@ div[class*="_session_"] [class*="_processBody_"] {
 :is(div[class*="_session_"], div[class*="_home_"]) [class*="_composer_"] [class*="_submit_"]:disabled {
   opacity: 0.35;
 }
-/* What runs and how full the context is: on the pickers' line, at the left. */
-div[class*="_session_"] [class*="_composerArea_"] > [class*="_statusBar_"] {
-  align-self: flex-start;
-  width: fit-content;
-  max-width: 50%;
-  height: var(--claude-under);
-  margin-top: calc(-1 * var(--claude-under));
-  padding: 6px 8px 0;
-  box-sizing: border-box;
-  color: var(--fg-muted);
-}
-div[class*="_session_"] [class*="_statusBar_"] [class*="_where_"] {
-  display: none;
-}
+/* The session's status line (agent, folder, branch, changes, context, terminal) stays upstream's:
+   its full line above the reply box. */
 
 /* ---- Questions and permission requests: a rounded card, the answers as rounded buttons. */
 div[class*="_session_"] [class*="_questionCard_"],

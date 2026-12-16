@@ -6,6 +6,7 @@
  */
 import "./dock.css";
 import { activate as comment } from "@/features/ade-comment";
+import { activate as debug } from "@/features/ade-debug";
 import { activate as gitlab } from "@/features/ade-gitlab";
 import { activate as mcp } from "@/features/ade-mcp";
 import { activate as review } from "@/features/ade-review";
@@ -20,6 +21,8 @@ export { keepFeature } from "./profile";
 
 /** PromenADE's own features, in activation order. */
 const FEATURES: Array<[string, () => void | (() => void)]> = [
+  // First, so it records the others from the start.
+  ["ade-debug", debug],
   ["ade-review", review],
   ["ade-comment", comment],
   ["ade-mcp", mcp],

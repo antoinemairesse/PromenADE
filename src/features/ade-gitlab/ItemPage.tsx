@@ -4,8 +4,8 @@
  * approvals of a merge request, then the activity: threads with the code they are about,
  * replies, resolved state and award emojis, and a box for a new comment.
  */
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import { useMarkupHtml } from "@/editor/lsp/markdown";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
+import { highlightInto, useMarkupHtml } from "@/editor/lsp/markdown";
 import { tx } from "@/platform/i18n";
 import { openExternalUrl } from "@/platform/openUrl";
 import { useProject } from "@/platform/project";
@@ -18,13 +18,15 @@ import {
   emojiOf,
   groupAwards,
   itemOfUrl,
-  labelText,
+  labelColors,
   linkReferences,
+  scopedLabel,
   stagesOf,
   type DiffLine,
   type GLAward,
   type GLDiscussion,
   type GLItemDetails,
+  type GLLabel,
   type GLThreadNote,
 } from "./item";
 import { openItemPage, type ItemPageData } from "./itemTab";
@@ -32,6 +34,7 @@ import {
   addComment,
   itemKey,
   loadItem,
+  loadNoteAwards,
   loadUpload,
   reply,
   setApproved,
@@ -53,6 +56,27 @@ function useNow(every = 30_000) {
     return () => clearInterval(id);
   }, [every]);
   return now;
+}
+
+/**
+ * True once the element has come into view (or at once where nothing can tell): what a comment
+ * or a thread asks the instance for waits until it shows.
+ */
+function useSeen(ref: RefObject<Element | null>): boolean {
+  const [seen, setSeen] = useState(() => typeof IntersectionObserver === "undefined");
+  useEffect(() => {
+    const el = ref.current;
+    if (seen || !el) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) setSeen(true);
+      },
+      { rootMargin: "400px 0px" },
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [ref, seen]);
+  return seen;
 }
 
 const openedBy = (when: string, author: string) => tx`opened ${when} by ${author}`;
@@ -100,7 +124,7 @@ export function ItemPage({ input }: { input: EditorInput }) {
     return (
       <div className={styles.center}>
         <p className={styles.error}>{state.error}</p>
-        <button type="button" className={styles.button} onClick={() => void loadItem(kind, iid)}>
+        <button type="button" className={styles.button} onClick={() => void loadItem(kind, iid, true)}>
           {tx("Retry")}
         </button>
       </div>
@@ -184,7 +208,7 @@ function Header({ kind, item, state }: { kind: GLKind; item: GLItemDetails; stat
           className={styles.iconButton}
           aria-label={tx("Refresh")}
           data-tooltip={tx("Refresh")}
-          onClick={() => void loadItem(kind, item.iid)}
+          onClick={() => void loadItem(kind, item.iid, true)}
         >
           <Icon name="refresh" size={16} />
         </button>
@@ -216,21 +240,37 @@ function Header({ kind, item, state }: { kind: GLKind; item: GLItemDetails; stat
             <code>{item.source_branch}</code>→<code>{item.target_branch}</code>
           </span>
         )}
-        {item.labels.map((name) => {
-          const color = labels[name]?.color ?? "#6b7280";
-          return (
-            <span
-              key={name}
-              className={styles.label}
-              style={{ background: color, color: labels[name]?.text_color ?? labelText(color) }}
-              data-tooltip={labels[name]?.description ?? undefined}
-            >
-              {name}
-            </span>
-          );
-        })}
+        {item.labels.map((name) => (
+          <Label key={name} name={name} label={labels[name]} />
+        ))}
       </div>
     </header>
+  );
+}
+
+/** A label in its GitLab colour, its text readable on it; a scoped one (`priority::high`) in two parts. */
+function Label({ name, label }: { name: string; label: GLLabel | undefined }) {
+  const colors = labelColors(label);
+  const scoped = scopedLabel(name);
+  const tooltip = label?.description || undefined;
+  if (!scoped)
+    return (
+      <span className={styles.label} style={colors} data-tooltip={tooltip}>
+        {name}
+      </span>
+    );
+  return (
+    <span
+      className={styles.scopedLabel}
+      style={{ "--label": colors.background } as CSSProperties}
+      data-tooltip={tooltip}
+      aria-label={name}
+    >
+      <span className={styles.labelScope} style={colors}>
+        {scoped.scope}
+      </span>
+      <span className={styles.labelValue}>{scoped.value}</span>
+    </span>
   );
 }
 
@@ -318,7 +358,7 @@ function Pipeline({ state }: { state: ItemState }) {
                 onClick={() => void openExternalUrl(job.web_url)}
               >
                 <Icon name={l.icon} size={14} />
-                {job.name}
+                <span className={styles.jobName}>{job.name}</span>
                 {job.allow_failure && job.status === "failed" && (
                   <span className={styles.muted}>{tx("allowed to fail")}</span>
                 )}
@@ -373,15 +413,45 @@ function Author({ user, at, verb }: { user: GLUser; at: string; verb?: string })
   );
 }
 
+const MEDIA = "picture, audio, video, source, track, iframe, object, embed, link";
+
+/**
+ * Keeps the images uploaded to the project, loaded through glab (`data-upload`), and makes the
+ * others links: shown inline they would be fetched from anywhere as soon as the page opens.
+ */
+function onlyUploads(html: string): string {
+  if (!html.includes("<img") && !/<(?:picture|audio|video|iframe|object|embed|link)\b/.test(html)) return html;
+  const t = document.createElement("template");
+  t.innerHTML = html;
+  for (const el of t.content.querySelectorAll(MEDIA)) el.remove();
+  for (const img of t.content.querySelectorAll("img")) {
+    const src = img.getAttribute("src") ?? "";
+    img.removeAttribute("srcset");
+    if (src.startsWith("/uploads/")) {
+      img.removeAttribute("src");
+      img.dataset.upload = src;
+    } else if (!src.startsWith("data:image/")) {
+      const a = document.createElement("a");
+      a.href = src;
+      a.textContent = img.alt || src;
+      img.replaceWith(a);
+    }
+  }
+  return t.innerHTML;
+}
+
 /** GitLab Markdown: references as links that open in tabs, images loaded through glab. */
 function Markdown({ text, project, empty }: { text: string; project: GitLabProject; empty?: string }) {
-  const html = useMarkupHtml({ kind: "markdown", value: linkReferences(text, project) });
+  // Not passive, for the images, which `onlyUploads` then limits to the project's own uploads.
+  const raw = useMarkupHtml({ kind: "markdown", value: linkReferences(text, project) }, false);
+  const html = useMemo(() => onlyUploads(raw), [raw]);
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    for (const img of ref.current?.querySelectorAll<HTMLImageElement>('img[src^="/uploads/"]') ?? []) {
-      const upload = img.getAttribute("src")!;
-      img.removeAttribute("src");
-      img.dataset.upload = upload;
+    const root = ref.current;
+    if (root) dressCode(root);
+    for (const img of root?.querySelectorAll<HTMLImageElement>("img[data-upload]") ?? []) {
+      if (img.src) continue;
+      const upload = img.dataset.upload!;
       void loadUpload(upload).then((url) => {
         if (url) img.src = url;
         else img.alt = `${img.alt || upload} (${tx("image unavailable")})`;
@@ -405,6 +475,34 @@ function Markdown({ text, project, empty }: { text: string; project: GitLabProje
       dangerouslySetInnerHTML={{ __html: html }}
     />
   );
+}
+
+/** Code blocks over this size stay plain: highlighting them would hold the page up. */
+const HIGHLIGHT_MAX = 20_000;
+
+/**
+ * The code blocks of a comment: highlighted in the theme's syntax colours, and GitLab's
+ * suggestions (```suggestion:-0+0) shown as the lines they would put in.
+ */
+function dressCode(root: HTMLElement) {
+  for (const code of root.querySelectorAll<HTMLElement>("pre > code")) {
+    if (code.dataset.dressed !== undefined) continue;
+    code.dataset.dressed = "";
+    const pre = code.parentElement!;
+    const lang = [...code.classList].find((c) => c.startsWith("language-"))?.slice("language-".length) ?? null;
+    if (lang?.startsWith("suggestion")) {
+      const box = document.createElement("div");
+      box.className = styles.suggestion!;
+      const head = document.createElement("div");
+      head.className = styles.suggestionHead!;
+      head.textContent = tx("Suggested change");
+      pre.replaceWith(box);
+      box.append(head, pre);
+      continue;
+    }
+    const text = (code.textContent ?? "").replace(/\n+$/, "");
+    if (lang && text.length <= HIGHLIGHT_MAX) void highlightInto(code, text, lang).catch(() => {});
+  }
 }
 
 function Awards({ kind, iid, note, awards }: { kind: GLKind; iid: number; note: number | null; awards: GLAward[] }) {
@@ -462,6 +560,9 @@ function Awards({ kind, iid, note, awards }: { kind: GLKind; iid: number; note: 
   );
 }
 
+/** The activity entries shown before "Show older entries". */
+const ACTIVITY_SHOWN = 80;
+
 function Activity({
   kind,
   iid,
@@ -474,10 +575,20 @@ function Activity({
   project: GitLabProject;
 }) {
   const now = useNow();
+  const [all, setAll] = useState(false);
   if (!state.discussions.length) return <p className={styles.muted}>{tx("No comment yet")}</p>;
+  // A long-lived merge request has hundreds of entries: the latest show first, the rest on demand.
+  const hidden = all ? 0 : Math.max(0, state.discussions.length - ACTIVITY_SHOWN);
   return (
     <ol className={styles.activity}>
-      {state.discussions.map((d) => {
+      {hidden > 0 && (
+        <li>
+          <button type="button" className={styles.showOlder} onClick={() => setAll(true)}>
+            {tx`Show ${hidden} older entries`}
+          </button>
+        </li>
+      )}
+      {state.discussions.slice(hidden).map((d) => {
         const first = d.notes[0];
         if (!first) return null;
         if (first.system)
@@ -551,13 +662,15 @@ function Thread({
           <Icon name="green-checkmark" size={14} />
           {resolver ? tx`Resolved by ${resolver.name}` : tx("Resolved")}
           <span className={styles.spacer} />
-          {open ? tx("Hide thread") : tx`Show thread (${discussion.notes.length})`}
+          <span className={styles.resolvedToggle}>
+            {open ? tx("Hide thread") : tx`Show thread (${discussion.notes.length})`}
+          </span>
         </button>
       )}
       {open && (
         <>
           {discussion.notes.map((n) => (
-            <Note key={n.id} kind={kind} iid={iid} note={n} awards={state.noteAwards[n.id] ?? []} project={project} />
+            <Note key={n.id} kind={kind} iid={iid} note={n} awards={state.noteAwards[n.id]} project={project} />
           ))}
           <div className={styles.threadActions}>
             {replying ? (
@@ -602,14 +715,21 @@ function Note({
   kind: GLKind;
   iid: number;
   note: GLThreadNote;
-  awards: GLAward[];
+  /** Undefined until asked for (once the comment shows). */
+  awards: GLAward[] | undefined;
   project: GitLabProject;
 }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const seen = useSeen(ref);
+  const known = awards !== undefined;
+  useEffect(() => {
+    if (seen && !known) loadNoteAwards(kind, iid, note.id);
+  }, [seen, known, kind, iid, note.id]);
   return (
-    <div className={styles.note}>
+    <div ref={ref} className={styles.note}>
       <Author user={note.author} at={note.created_at} />
       <Markdown text={note.body} project={project} />
-      <Awards kind={kind} iid={iid} note={note.id} awards={awards} />
+      <Awards kind={kind} iid={iid} note={note.id} awards={awards ?? []} />
     </div>
   );
 }
@@ -617,7 +737,8 @@ function Note({
 /** The file, line and code a diff thread is about; a click opens the file there. */
 function CodeContext({ iid, note }: { iid: number; note: GLThreadNote }) {
   const position = note.position!;
-  const lines = useSnippet(iid, position);
+  const ref = useRef<HTMLDivElement>(null);
+  const lines = useSnippet(iid, position, useSeen(ref));
   const root = useProject((s) => s.project?.root ?? null);
   const path = position.new_path ?? position.old_path ?? "";
   const line = position.new_line ?? position.old_line;
@@ -629,7 +750,7 @@ function CodeContext({ iid, note }: { iid: number; note: GLThreadNote }) {
     );
   };
   return (
-    <div className={styles.code}>
+    <div ref={ref} className={styles.code}>
       <button type="button" className={styles.codePath} onClick={open} data-tooltip={tx("Open in the Editor")}>
         <Icon name="file" size={14} />
         {path}

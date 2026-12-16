@@ -24,7 +24,8 @@ import { chooseTarget } from "./target";
 
 export const REVIEW_TOOL_WINDOW = "review";
 
-const RELOAD_DELAY_MS = 400;
+// An agent at work changes the repository many times a second: one reload once it pauses.
+const RELOAD_DELAY_MS = 1000;
 
 function step(direction: 1 | -1) {
   // The recommended order: the code, the trivial changes, then the tests.
@@ -76,7 +77,8 @@ export function activate(): () => void {
     registerToolWindow({
       id: REVIEW_TOOL_WINDOW,
       title: "Review",
-      icon: "toolwindow-pull-requests",
+      // Each tool window has its own icon (GitHub's window has the pull requests one).
+      icon: "diff",
       anchor: "left",
       order: 5,
       component: ReviewView,

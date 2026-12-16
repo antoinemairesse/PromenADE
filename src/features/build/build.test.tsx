@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen } from "@testing-library/react";
-import { executeAction, getAction, isActionEnabled } from "@/platform/actions";
+import { executeAction, getAction, isActionEnabled, registerActions } from "@/platform/actions";
 import { clearContext, getContext, setContext } from "@/platform/context";
 import { bindingsFor, installKeyboardDispatcher } from "@/platform/keymap";
 import { IpcError, type BuildEvent, type BuildMessage, type BuildResult } from "@/platform/ipc";
@@ -152,6 +152,30 @@ class FakeBackend implements BuildBackend {
     onEvent: (e: BuildEvent) => void,
   ) {
     this.calls.push({ kind: `${command} ${options.join(" ")}`, file, clear });
+    this.emit = onEvent;
+    return new Promise<BuildResult>((resolve, reject) => {
+      this.finish = resolve;
+      this.fail = reject;
+    });
+  }
+  dotnetEf(
+    file: string,
+    startup: string,
+    _framework: string,
+    args: string[],
+    _request: number,
+    clear: string[],
+    onEvent: (e: BuildEvent) => void,
+  ) {
+    this.calls.push({ kind: `ef ${args.join(" ")} ${startup}`, file, clear });
+    this.emit = onEvent;
+    return new Promise<BuildResult>((resolve, reject) => {
+      this.finish = resolve;
+      this.fail = reject;
+    });
+  }
+  dotnetT4(file: string, _request: number, clear: string[], onEvent: (e: BuildEvent) => void) {
+    this.calls.push({ kind: "t4", file, clear });
     this.emit = onEvent;
     return new Promise<BuildResult>((resolve, reject) => {
       this.finish = resolve;
@@ -314,6 +338,59 @@ describe("build feature", () => {
     expect(notes.at(-1)).toMatchObject({ level: "info" });
   });
 
+  it("runs dotnet ef in the Build window, cancels it, and reruns through its action (#8814)", async () => {
+    const done: boolean[] = [];
+    const asked: unknown[] = [];
+    const dispose = registerActions([
+      { id: "dotnet.ef.remove", title: "Remove", category: "Build", run: ({ arg }) => void asked.push(arg) },
+    ]);
+    const ran = executeAction("build.dotnetEf", {
+      file: "/p/Data/Data.csproj",
+      startup: "/p/App/App.csproj",
+      framework: "",
+      args: ["migrations", "remove"],
+      rerun: "dotnet.ef.remove",
+      onDone: (success: boolean) => done.push(success),
+    });
+    await act(async () => {});
+    const calls = fake.calls.length;
+    expect(fake.calls.at(-1)).toMatchObject({
+      kind: "ef migrations remove /p/App/App.csproj",
+      file: "/p/Data/Data.csproj",
+    });
+    await act(async () => {
+      stopBuild();
+      fake.reject(new IpcError({ kind: "cancelled", message: "cancelled" }));
+    });
+    await ran;
+    expect(fake.cancelled).toHaveLength(1);
+    expect(useBuildRun.getState().status).toBe("cancelled");
+    expect(done).toEqual([]);
+
+    // Not the same command again: the action asks before it removes another migration.
+    void rerunBuild();
+    await act(async () => {});
+    expect(asked).toEqual(["/p/Data/Data.csproj"]);
+    expect(fake.calls).toHaveLength(calls);
+    dispose();
+  });
+
+  it("runs a T4 template in the Build window and tells onDone how it ended", async () => {
+    const done: boolean[] = [];
+    void executeAction("build.dotnetT4", {
+      file: "/p/Model.tt",
+      rerun: "dotnet.t4.run",
+      onDone: (success: boolean) => done.push(success),
+    });
+    await act(async () => {});
+    expect(fake.calls.at(-1)).toMatchObject({ kind: "t4", file: "/p/Model.tt" });
+    await act(async () => {
+      fake.resolve(result([], true));
+    });
+    expect(done).toEqual([true]);
+    expect(notes.at(-1)).toMatchObject({ title: "t4 completed" });
+  });
+
   it("titles dotnet clean and restore after the command", async () => {
     const finish = async (command: string) => {
       void executeAction("build.dotnetCommand", { file: "/p/App/App.csproj", command });
@@ -347,8 +424,18 @@ describe("build feature", () => {
       fake.resolve(result([], true));
       await rerun;
     });
-    const explicit = executeAction("build.buildProject", { cmake: "cmake:debug:other:build", activate: false });
+    const explicit = executeAction("build.buildProject", {
+      cmake: "cmake:debug:other:build",
+      activate: false,
+      title: "other: CMake Configure",
+    });
     await act(async () => {});
+    expect(useBuildRun.getState().title).toBe("other: CMake Configure");
+    expect(useBuildRun.getState().message).toBe("Preparing build…");
+    expect(useTasks.getState().tasks.find((t) => t.id === BUILD_TASK_ID)).toMatchObject({
+      title: "other: CMake Configure",
+      message: "Preparing build…",
+    });
     expect(fake.calls.at(-1)).toMatchObject({ cmake: "cmake:debug:other:build" });
     await act(async () => {
       fake.resolve(result([], true));
@@ -570,6 +657,35 @@ describe("build feature", () => {
       await run;
     });
     expect(show).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the default build in the background and offers its output on demand", async () => {
+    useProject.setState({ settings: null });
+    const run = executeAction("build.buildProject");
+    await act(async () => {});
+    expect(show).not.toHaveBeenCalled();
+    expect(useTasks.getState().tasks.some((t) => t.id === BUILD_TASK_ID && !t.done)).toBe(true);
+    await act(async () => {
+      fake.resolve(result([], true));
+      await run;
+    });
+    expect(show).not.toHaveBeenCalled();
+    expect(openFile).not.toHaveBeenCalled();
+    notes
+      .at(-1)
+      ?.actions?.find((a) => a.label === "Show Build")
+      ?.run();
+    expect(show).toHaveBeenCalledExactlyOnceWith("build", true);
+
+    show.mockClear();
+    const failed = executeAction("build.buildProject");
+    await act(async () => {});
+    expect(show).not.toHaveBeenCalled();
+    await act(async () => {
+      fake.resolve(result([err("/p/src/A.java", 3)], false));
+      await failed;
+    });
+    expect(show).toHaveBeenCalledExactlyOnceWith("build", false);
   });
 
   it("keeps before-launch builds hidden until a failure", async () => {

@@ -30,7 +30,8 @@ export function activate(): () => void {
   const offWindow = registerToolWindow({
     id: GITLAB_TOOL_WINDOW,
     title: "GitLab",
-    icon: "toolwindow-pull-requests",
+    // Drawn as GitLab's tanuki (tanukiCss); an icon of its own all the same, as every tool window has.
+    icon: "git-merge",
     anchor: "left",
     order: 6,
     component: lazyComponent(() => import("./GitLabView").then((m) => m.GitLabView)),

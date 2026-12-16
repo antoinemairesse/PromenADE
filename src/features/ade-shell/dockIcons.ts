@@ -10,7 +10,9 @@ type ToolWindows = Pick<ReturnType<typeof useContributions.getState>, "toolWindo
 
 /** Tool window id → icon name. */
 export const DOCK_ICONS: Readonly<Record<string, string>> = {
-  agents: "agent-claude",
+  // The Sessions window, in Claude's colours. Upstream's Agents window keeps its own icon: each
+  // tool window has an icon of its own.
+  "promenade.sessions": "agent-claude",
 };
 
 function apply(state: ToolWindows, icons: Readonly<Record<string, string>>) {

@@ -122,6 +122,10 @@ export interface GLFileDiff {
 
 const listPath = (kind: GLKind) => (kind === "mr" ? "merge_requests" : "issues");
 
+/** Files per page of a merge request's diffs, and how many pages the threads' code may need. */
+export const DIFF_PAGE = 50;
+export const DIFF_PAGES_MAX = 4;
+
 /** `projects/…/merge_requests/3`. */
 export const itemPath = (p: GitLabProject, kind: GLKind, iid: number) => `${projectPath(p)}/${listPath(kind)}/${iid}`;
 
@@ -140,10 +144,14 @@ export const paths = {
   approve: (p: GitLabProject, iid: number, approve: boolean) =>
     `${itemPath(p, "mr", iid)}/${approve ? "approve" : "unapprove"}`,
   jobs: (p: GitLabProject, pipeline: number) => `${projectPath(p)}/pipelines/${pipeline}/jobs?per_page=100`,
-  diffs: (p: GitLabProject, iid: number) => `${itemPath(p, "mr", iid)}/diffs?per_page=100`,
+  /** A page of the merge request's file diffs (a big one has thousands: never all of them). */
+  diffs: (p: GitLabProject, iid: number, page = 1) =>
+    `${itemPath(p, "mr", iid)}/diffs?per_page=${DIFF_PAGE}${page > 1 ? `&page=${page}` : ""}`,
   rawFile: (p: GitLabProject, path: string, ref: string) =>
     `${projectPath(p)}/repository/files/${encodeURIComponent(path)}/raw?ref=${encodeURIComponent(ref)}`,
-  labels: (p: GitLabProject) => `${projectPath(p)}/labels?per_page=100`,
+  /** The item with its labels' colours (`with_labels_details`): only the labels it has. */
+  labelsOf: (p: GitLabProject, kind: GLKind, iid: number) =>
+    `${projectPath(p)}/${listPath(kind)}?iids[]=${iid}&with_labels_details=true&per_page=1`,
   relatedMrs: (p: GitLabProject, iid: number) => `${itemPath(p, "issue", iid)}/related_merge_requests`,
   closingIssues: (p: GitLabProject, iid: number) => `${itemPath(p, "mr", iid)}/closes_issues`,
   /** An image or a file uploaded to a comment (`/uploads/<secret>/<name>` in its Markdown). */
@@ -304,11 +312,52 @@ export function stagesOf(jobs: readonly GLJob[]): { stage: string; jobs: GLJob[]
   return [...stages].map(([stage, list]) => ({ stage, jobs: list }));
 }
 
-/** Readable text on a label's colour, when GitLab does not say. */
+/** `#rgb`, `#rrggbb` or `#rrggbbaa` as red, green, blue (0-255); null for anything else. */
+function hexRgb(color: string): [number, number, number] | null {
+  const m = /^#?([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.exec(color.trim());
+  if (!m) return null;
+  let hex = m[1]!;
+  if (hex.length === 3) hex = [...hex].map((c) => c + c).join("");
+  const n = parseInt(hex.slice(0, 6), 16);
+  return [n >> 16, (n >> 8) & 255, n & 255];
+}
+
+/** WCAG relative luminance, 0 (black) to 1 (white). */
+function luminance([r, g, b]: [number, number, number]): number {
+  const lin = (c: number) => {
+    const v = c / 255;
+    return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+  };
+  return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+}
+
+/**
+ * Readable text on a label's colour, when GitLab does not say: whichever of near-black and
+ * white contrasts more with it (WCAG), whatever the IDE theme.
+ */
 export function labelText(color: string): string {
-  const m = /^#?([0-9a-f]{6})$/i.exec(color);
-  if (!m) return "#fff";
-  const n = parseInt(m[1]!, 16);
-  const luminance = (0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) / 255;
-  return luminance > 0.6 ? "#1f1f1f" : "#fff";
+  const rgb = hexRgb(color);
+  if (!rgb) return "#fff";
+  // Equal contrast with #1f1f1f (L ≈ 0.0137) and white (L = 1) at L ≈ 0.19.
+  return luminance(rgb) > 0.19 ? "#1f1f1f" : "#fff";
+}
+
+/** The neutral colour of a label GitLab gave none for (or one it can't be read in). */
+export const LABEL_FALLBACK = "#6b7280";
+
+/** A label's fill and text: GitLab's colours, or a readable pair when they are missing or bad. */
+export function labelColors(label: Pick<GLLabel, "color" | "text_color"> | undefined): {
+  background: string;
+  color: string;
+} {
+  const background = label && hexRgb(label.color) ? label.color : LABEL_FALLBACK;
+  const given = label?.text_color && hexRgb(label.text_color) ? label.text_color : null;
+  return { background, color: given ?? labelText(background) };
+}
+
+/** A scoped label (`priority::high`) as its scope and value; null for a plain one. */
+export function scopedLabel(name: string): { scope: string; value: string } | null {
+  const at = name.lastIndexOf("::");
+  if (at <= 0 || at + 2 >= name.length) return null;
+  return { scope: name.slice(0, at), value: name.slice(at + 2) };
 }

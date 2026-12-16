@@ -8,6 +8,7 @@ import { Decoration, EditorView, ViewPlugin, WidgetType, type DecorationSet } fr
 import { create } from "zustand";
 import type { EditorDocContext } from "@/editor/api";
 import { tx } from "@/platform/i18n";
+import { useProject } from "@/platform/project";
 import { findTests, isTestFile, type FoundTest } from "./model";
 
 const STORAGE_KEY = "promenade.testMode";
@@ -78,6 +79,11 @@ class TestSummary extends WidgetType {
 const expand = StateEffect.define<number>();
 /** Test mode turned on or off. */
 const setOn = StateEffect.define<boolean>();
+/** Finds the tests of the file again, once it has been left alone a moment. */
+const rescan = StateEffect.define<null>();
+
+/** How long the file must be left alone before its tests are found again. */
+export const RESCAN_DELAY = 300;
 
 interface Folds {
   on: boolean;
@@ -114,7 +120,7 @@ function foldsField(path: string) {
     create: (state) => build(state, useTestMode.getState().on, new Set()),
     update(folds, tr) {
       let { on, expanded } = folds;
-      let changed = tr.docChanged;
+      let changed = false;
       for (const e of tr.effects) {
         if (e.is(setOn)) {
           on = e.value;
@@ -122,25 +128,45 @@ function foldsField(path: string) {
           expanded = new Set();
           changed = true;
         } else if (e.is(expand)) {
-          expanded = new Set([...expanded, tr.state.doc.line(e.value).text]);
+          if (e.value <= tr.state.doc.lines) expanded = new Set([...expanded, tr.state.doc.line(e.value).text]);
+          changed = true;
+        } else if (e.is(rescan)) {
           changed = true;
         }
       }
-      return changed && (on || folds.on) ? build(tr.state, on, expanded) : folds;
+      if (changed && (on || folds.on)) return build(tr.state, on, expanded);
+      // Reading the whole file on every keystroke costs too much in a long test file: the folds
+      // follow the edit, and the tests are found again once typing pauses (`follow`).
+      return tr.docChanged && folds.on ? { ...folds, deco: folds.deco.map(tr.changes) } : folds;
     },
     provide: (f) => EditorView.decorations.from(f, (folds) => folds.deco),
   });
 }
 
-/** Follows the mode as it is turned on and off. */
-const follow = ViewPlugin.define((view) => {
-  const unsubscribe = useTestMode.subscribe((s, prev) => {
-    if (s.on !== prev.on) view.dispatch({ effects: setOn.of(s.on) });
+/** Follows the mode as it is turned on and off, and the file's tests as it is edited. */
+function follow(field: StateField<Folds>) {
+  return ViewPlugin.define((view) => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const unsubscribe = useTestMode.subscribe((s, prev) => {
+      if (s.on !== prev.on) view.dispatch({ effects: setOn.of(s.on) });
+    });
+    return {
+      update(u) {
+        if (!u.docChanged || !u.state.field(field).on) return;
+        clearTimeout(timer);
+        timer = setTimeout(() => view.dispatch({ effects: rescan.of(null) }), RESCAN_DELAY);
+      },
+      destroy() {
+        clearTimeout(timer);
+        unsubscribe();
+      },
+    };
   });
-  return { destroy: unsubscribe };
-});
+}
 
 export function testModeExtension(ctx: EditorDocContext): Extension {
-  if (ctx.virtual || !isTestFile(ctx.path)) return [];
-  return [foldsField(ctx.path), follow];
+  // A file past the code insight limit is not read for its tests either.
+  if (ctx.virtual || ctx.large || !isTestFile(ctx.path, useProject.getState().project?.root)) return [];
+  const field = foldsField(ctx.path);
+  return [field, follow(field)];
 }

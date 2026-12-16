@@ -6,12 +6,15 @@ export * from "./Mnemonic";
 export * from "./Tooltip";
 export * from "./Input";
 export * from "./Checkbox";
+export * from "./DependencyPicker";
 export * from "./ChoiceGroup";
 export * from "./Slider";
 export * from "./Select";
+export * from "./EditableCombo";
 export * from "./Tabs";
 export * from "./Toolbar";
 export {
+  CHANGES_DRAG,
   FILES_DRAG,
   REMOTE_FILES_DRAG,
   dragRequiresAlt,
@@ -22,12 +25,14 @@ export {
   registerDropTarget,
   setDragRequiresAlt,
   startPointerDrag,
+  type DragData,
   type DragSession,
   type DropEdge,
 } from "./pointerDrag";
 export * from "./Tree";
 export * from "./List";
 export * from "./Popup";
+export * from "./PickerPopup";
 export * from "./Menu";
 export * from "./Dialog";
 export * from "./Splitter";

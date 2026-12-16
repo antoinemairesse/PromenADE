@@ -63,3 +63,15 @@ describe("draftsMessage", () => {
     expect(message.indexOf("fix")).toBeLessThan(message.indexOf("second"));
   });
 });
+
+describe("clipCode", () => {
+  it("keeps the first lines of long code with how many more there were, once", async () => {
+    const { clipCode, MAX_CODE_LINES } = await import("./model");
+    const code = Array.from({ length: 100 }, (_, i) => `l${i}`).join("\n");
+    const clipped = clipCode(code);
+    expect(clipped.split("\n")).toHaveLength(MAX_CODE_LINES + 1);
+    expect(clipped.endsWith(`… (${100 - MAX_CODE_LINES} more lines)`)).toBe(true);
+    expect(clipCode(clipped)).toBe(clipped);
+    expect(clipCode("a\nb")).toBe("a\nb");
+  });
+});

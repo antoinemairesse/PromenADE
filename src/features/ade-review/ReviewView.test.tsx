@@ -88,7 +88,7 @@ describe("ReviewView", () => {
   it("asks for a target branch when none is found", () => {
     useReview.setState({ active: true, status: "error", error: "noTarget" });
     render(<ReviewView />);
-    expect(screen.getByText("No target branch found")).toBeInTheDocument();
+    expect(screen.getAllByText("No target branch found").length).toBeGreaterThan(0);
     expect(screen.getByRole("button", { name: "Choose Target Branch…" })).toBeInTheDocument();
   });
 

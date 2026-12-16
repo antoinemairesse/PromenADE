@@ -148,6 +148,54 @@ describe("annotations", () => {
     useLineStats.setState({ base: null, stats: {} });
   });
 
+  it("lists only the first other files left, in a big review", async () => {
+    const rels = Array.from({ length: 13 }, (_, i) => `f${i}.ts`);
+    useReview.setState({
+      status: "ready",
+      base: "b1",
+      root: "/r",
+      files: rels.map((rel) => ({ path: `/r/${rel}`, rel, kind: "modified", oldRel: null })),
+    });
+    useLineStats.setState({
+      base: "b1",
+      stats: Object.fromEntries(
+        rels.map((rel) => [`/r/${rel}`, { added: 1, removed: 0, blocks: [{ start: 1, end: 1 }] }]),
+      ),
+    });
+    const answer = await runTool("annotate_code", { filePath: "/r/f0.ts", line: 1, text: "why" });
+    expect(answer).toContain("f10.ts (lines 1); and 2 more files.");
+    expect(answer).not.toContain("f11.ts");
+    useReview.setState({ status: "idle", base: null, root: null, files: [] });
+    useLineStats.setState({ base: null, stats: {} });
+  });
+
+  it("adds the notes of several files in one call, and none when one is wrong", async () => {
+    const answer = await runTool("annotate_code_batch", {
+      notes: [
+        { filePath: "/r/a.ts", line: 3, text: "why" },
+        { filePath: "/r/a.ts", line: 5, endLine: 7, text: "how" },
+        { filePath: "/r/b.ts", line: 1, text: "what" },
+      ],
+    });
+    expect(answer).toMatch(/^3 notes added in 2 files,/);
+    expect(useAnnotations.getState().items.map((a) => [a.path, a.line, a.endLine])).toEqual([
+      ["/r/a.ts", 3, 3],
+      ["/r/a.ts", 5, 7],
+      ["/r/b.ts", 1, 1],
+    ]);
+    await runTool("clear_annotations", {});
+    await expect(
+      runTool("annotate_code_batch", {
+        notes: [
+          { filePath: "/r/a.ts", line: 3, text: "ok" },
+          { filePath: "/r/a.ts", line: 9, endLine: 2, text: "bad" },
+        ],
+      }),
+    ).rejects.toThrow("notes[1]: `endLine` must not be before `line`");
+    expect(useAnnotations.getState().items).toEqual([]);
+    await expect(runTool("annotate_code_batch", { notes: [] })).rejects.toThrow();
+  });
+
   it("rejects a bad range or kind", async () => {
     await expect(runTool("annotate_code", { filePath: "/r/a.ts", line: 5, endLine: 2, text: "x" })).rejects.toThrow(
       "`endLine` must not be before `line`",

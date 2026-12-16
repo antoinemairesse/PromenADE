@@ -4,13 +4,20 @@
  * so `validateSettings` never throws — anything unknown or malformed falls
  * back to the default (mirrors `ide-core::settings` defaults).
  */
+import { DEFAULT_AGENT_SETTINGS } from "@/platform/agentSettings";
 import { DEFAULT_FILE_COLORS, validateFileColors, type FileColorSettings } from "@/platform/fileColors";
 import { validateScopes, type NamedScope } from "@/platform/scopes";
 import { validateCMake, validateToolchains, type ToolchainValid } from "@/platform/cmakeSettings";
 import { SUPPORTED_LOCALES, type Locale } from "@/platform/i18n";
 import { DEFAULT_IGNORED_NAMES } from "@/platform/ignoredNames";
 import { validateFileTypeOverrides, validateFileTypes, type FileTypeAssociations } from "@/platform/fileTypes";
-import type { AgentSettings, JsonSchemaMapping, LanguageServerSettings, Settings } from "@/platform/ipc";
+import type {
+  AgentSettings,
+  JsonSchemaMapping,
+  LanguageServerSettings,
+  Settings,
+  SwarmMachineSettings,
+} from "@/platform/ipc";
 import {
   DEFAULT_LANGUAGES,
   DEFAULT_PROJECT_STRUCTURE,
@@ -42,6 +49,7 @@ import {
 } from "./behaviorSchema";
 import { isThemeChoiceId, type ThemeChoiceId } from "@/platform/themes";
 import { DEFAULT_REMOTE_IDLE_MINUTES, validRemoteIdleMinutes } from "@/platform/remoteIdle";
+import { validateSqlDialectSettings } from "@/platform/sqlDialectSettings";
 
 /** Agents › IDE MCP Server › Port: its default (`ide-core::settings::DEFAULT_MCP_PORT`) and range. */
 export const DEFAULT_MCP_PORT = 26371;
@@ -91,7 +99,7 @@ export interface ValidSettings extends WorkflowSettings {
   jsonSchemas: JsonSchemaMappingValid[];
   fileColors: FileColorSettings;
   /** Database › Query Execution. */
-  database: {
+  database: ReturnType<typeof validateSqlDialectSettings> & {
     inEditorResults: boolean;
     outputDestination: "databaseOutput" | "services";
     resolutionScopes: Array<{ path: string; dataSource: string; schema: string }>;
@@ -144,8 +152,27 @@ export interface ValidSettings extends WorkflowSettings {
   /** System Settings › HTTP Proxy (global). */
   proxy: ProxySettingsValid;
   remoteDevelopment: { idleTimeoutMinutes: number };
-  /** Tools › Download sources: a mirror prefix for the installer's release downloads. */
-  toolDownloads: { githubMirror: string; configuredRegistriesOnly: boolean; vueLanguageServerVersion: string };
+  /** Tools › Web Server (global). Empty username: `user`; no port/host: 8080 on 127.0.0.1. */
+  webServer: {
+    username: string;
+    password: string;
+    token: string;
+    port: number | null;
+    host: string | null;
+  };
+  /**
+   * Tools › Download sources: a mirror prefix for the installer's release downloads. System
+   * Settings › Updates: the daily check for language server updates and their automatic download.
+   */
+  toolDownloads: {
+    githubMirror: string;
+    configuredRegistriesOnly: boolean;
+    vueLanguageServerVersion: string;
+    autoCheckUpdates: boolean;
+    autoDownloadUpdates: boolean;
+  };
+  /** Tools › Mobile Pairing: the relay servers phones pair through. */
+  mobile: { relayUrls: string };
   /** Settings Sync (global): the repository and the categories that sync. */
   settingsSync: SettingsSyncValid;
   languages: LanguagesValid;
@@ -183,6 +210,8 @@ export interface ValidSettings extends WorkflowSettings {
     backgroundIdleMinutes: number;
     /** Background projects loaded at once. */
     backgroundProjectLimit: number;
+    /** Exposed IDE Tools turned off: neither listed to clients nor run. */
+    disabledTools: string[];
   };
 }
 
@@ -214,7 +243,11 @@ export { ACCENT_PRESETS } from "@/workbench/theme";
 
 type SettingsSyncValid = NonNullable<Settings["settingsSync"]>;
 const DEFAULT_SETTINGS_SYNC: SettingsSyncValid = {
+  backend: "git",
   repository: "",
+  webdavUrl: "",
+  webdavUsername: "",
+  webdavPassword: "",
   auto: true,
   appearance: true,
   editor: true,
@@ -231,7 +264,12 @@ export const DEFAULT_SETTINGS: ValidSettings = {
   scopes: [],
   jsonSchemas: [],
   fileColors: DEFAULT_FILE_COLORS,
-  database: { inEditorResults: false, outputDestination: "databaseOutput", resolutionScopes: [] },
+  database: {
+    inEditorResults: false,
+    outputDestination: "databaseOutput",
+    resolutionScopes: [],
+    ...validateSqlDialectSettings(undefined),
+  },
   general: {
     reopenLastProject: true,
     confirmExit: true,
@@ -273,7 +311,14 @@ export const DEFAULT_SETTINGS: ValidSettings = {
   notifications: DEFAULT_NOTIFICATIONS,
   proxy: DEFAULT_PROXY,
   remoteDevelopment: { idleTimeoutMinutes: DEFAULT_REMOTE_IDLE_MINUTES },
-  toolDownloads: { githubMirror: "", configuredRegistriesOnly: false, vueLanguageServerVersion: "" },
+  toolDownloads: {
+    githubMirror: "",
+    configuredRegistriesOnly: false,
+    vueLanguageServerVersion: "",
+    autoCheckUpdates: true,
+    autoDownloadUpdates: false,
+  },
+  mobile: { relayUrls: "https://122.51.164.233" },
   settingsSync: DEFAULT_SETTINGS_SYNC,
   languages: DEFAULT_LANGUAGES,
   cmake: {},
@@ -283,53 +328,7 @@ export const DEFAULT_SETTINGS: ValidSettings = {
   spelling: { ideWords: [], projectWords: [], customDictionaries: [], defaultDictionary: "" },
   tools: {},
   languageServers: {},
-  agents: {
-    showContextUsage: true,
-    showWorkTime: true,
-    showUsageLimits: true,
-    showCost: false,
-    smoothText: true,
-    fitWindowWidth: false,
-    chatUseUiFont: true,
-    chatFontFamily: "Inter",
-    chatFontFallback: "",
-    chatFontSize: 13,
-    codeUseDefaultFont: true,
-    codeFontFamily: "JetBrains Mono",
-    codeFontFallback: "",
-    codeFontSize: 13,
-    thinking: "auto",
-    toolCalls: "grouped",
-    expandToolOutput: false,
-    sendWith: "enter",
-    whileRunning: "queue",
-    newTaskApprovals: "bypass",
-    networkRetryWindow: "1h",
-    resumeInterrupted: "ask",
-    confirmTerminateOnClose: true,
-    defaults: {},
-    mcpServers: {},
-    mcpRegistryUrl: "",
-    skills: {},
-    memory: {
-      autoMemory: "inherit",
-      providers: {},
-      entries: {},
-    },
-    plugins: {
-      marketplaces: [],
-      entries: {},
-    },
-    automations: {
-      autoStartService: false,
-      keepAliveInBackground: true,
-      keepRemoteDaemonAlive: true,
-      preventSleep: "ac",
-      misfirePolicy: "runOnce",
-      autoCleanWorktrees: true,
-      maxDirtyWorktrees: 5,
-    },
-  },
+  agents: DEFAULT_AGENT_SETTINGS,
   mcpServer: {
     enabled: false,
     runWithoutConfirmation: false,
@@ -343,7 +342,9 @@ export const DEFAULT_SETTINGS: ValidSettings = {
     backgroundProjectPaths: [],
     backgroundIdleMinutes: 30,
     backgroundProjectLimit: 8,
+    disabledTools: [],
   },
+  webServer: { username: "", password: "", token: "", port: null, host: null },
   ...DEFAULT_WORKFLOW,
 };
 
@@ -414,27 +415,12 @@ function agentSkillPolicies(v: unknown): Required<AgentSettings>["skills"] {
 function agentMemorySettings(v: unknown): Required<AgentSettings>["memory"] {
   const m = obj(v);
   const autoModes = ["inherit", "readWrite", "readOnly", "off"] as const;
-  const entryModes = ["auto", "always", "off"] as const;
   const providers: NonNullable<Required<AgentSettings>["memory"]["providers"]> = {};
   for (const [id, raw] of Object.entries(obj(m.providers))) {
     if (!id.trim()) continue;
     providers[id] = { autoMemory: oneOf(obj(raw).autoMemory, autoModes, "inherit") };
   }
-  const entries: NonNullable<Required<AgentSettings>["memory"]["entries"]> = {};
-  for (const [id, raw] of Object.entries(obj(m.entries))) {
-    if (!id.trim()) continue;
-    const r = obj(raw);
-    const agents = stringList(r.agents);
-    entries[id] = {
-      mode: oneOf(r.mode, entryModes, "auto"),
-      ...(agents.length ? { agents } : {}),
-    };
-  }
-  return {
-    autoMemory: oneOf(m.autoMemory, autoModes, "inherit"),
-    providers,
-    entries,
-  };
+  return { providers };
 }
 
 function agentPluginSettings(v: unknown): Required<AgentSettings>["plugins"] {
@@ -467,6 +453,66 @@ function agentAutomationSettings(v: unknown): Required<Required<AgentSettings>["
     autoCleanWorktrees: bool(a.autoCleanWorktrees, d.autoCleanWorktrees ?? true),
     maxDirtyWorktrees: num(a.maxDirtyWorktrees, d.maxDirtyWorktrees ?? 5, { min: 1, max: 50 }, true),
   };
+}
+
+// Keep in sync with `is_sensitive_otlp_header` in `crates/ide-core/src/settings.rs`.
+function isSensitiveOtlpHeader(name: string): boolean {
+  const lower = name.trim().toLowerCase();
+  return (
+    lower === "authorization" ||
+    lower === "proxy-authorization" ||
+    lower === "cookie" ||
+    lower === "set-cookie" ||
+    lower.includes("token") ||
+    lower.includes("secret") ||
+    lower.includes("password") ||
+    lower.includes("api-key") ||
+    lower.includes("apikey") ||
+    lower.includes("credential")
+  );
+}
+
+function agentObservabilitySettings(v: unknown): Required<Required<AgentSettings>["observability"]> {
+  const a = obj(v);
+  const d = DEFAULT_SETTINGS.agents.observability;
+  const otlpHeaders: Record<string, string> = {};
+  for (const [k, raw] of Object.entries(obj(a.otlpHeaders))) {
+    const trimmed = k.trim();
+    if (trimmed && typeof raw === "string" && !isSensitiveOtlpHeader(trimmed)) otlpHeaders[trimmed] = raw;
+  }
+  return {
+    enabled: bool(a.enabled, d.enabled ?? true),
+    deadWeightMinSessions: num(a.deadWeightMinSessions, d.deadWeightMinSessions ?? 3, { min: 1, max: 50 }, true),
+    otlpEndpoint: typeof a.otlpEndpoint === "string" ? a.otlpEndpoint.trim() : (d.otlpEndpoint ?? ""),
+    otlpHeaders,
+  };
+}
+
+function agentSwarmSettings(v: unknown): Required<Required<AgentSettings>["swarm"]> {
+  const a = obj(v);
+  const machines: Record<string, SwarmMachineSettings> = {};
+  for (const [name, raw] of Object.entries(obj(a.machines))) {
+    const m = obj(raw);
+    const remoteRepoPath =
+      typeof m.remoteRepoPath === "string" && m.remoteRepoPath.trim() ? m.remoteRepoPath.trim() : undefined;
+    machines[name] = {
+      enabled: bool(m.enabled, name === "local"),
+      parallel: num(m.parallel, 4, { min: 1, max: 32 }, true),
+      ...(Array.isArray(m.excludedAgents)
+        ? { excludedAgents: m.excludedAgents.filter((x): x is string => typeof x === "string") }
+        : {}),
+      ...(remoteRepoPath ? { remoteRepoPath } : {}),
+    };
+  }
+  const memberModels: Record<string, string> = {};
+  for (const [agent, model] of Object.entries(obj(a.memberModels))) {
+    if (typeof model === "string" && model.trim()) memberModels[agent] = model.trim();
+  }
+  const memberEfforts: Record<string, string> = {};
+  for (const [agent, effort] of Object.entries(obj(a.memberEfforts))) {
+    if (typeof effort === "string" && effort.trim()) memberEfforts[agent] = effort.trim();
+  }
+  return { machines, memberModels, memberEfforts };
 }
 
 const oneOf = <T extends string>(v: unknown, allowed: readonly T[], d: T): T =>
@@ -506,6 +552,7 @@ export function validateSettings(raw: Settings | unknown): ValidSettings {
     jsonSchemas: validateJsonSchemas(root.jsonSchemas),
     fileColors: validateFileColors(root.fileColors),
     database: {
+      ...validateSqlDialectSettings(root.database),
       inEditorResults: bool(obj(root.database).inEditorResults, d.database.inEditorResults),
       outputDestination:
         obj(root.database).outputDestination === "services" ? "services" : d.database.outputDestination,
@@ -583,6 +630,14 @@ export function validateSettings(raw: Settings | unknown): ValidSettings {
         typeof obj(root.toolDownloads).vueLanguageServerVersion === "string"
           ? String(obj(root.toolDownloads).vueLanguageServerVersion).trim()
           : "",
+      autoCheckUpdates: obj(root.toolDownloads).autoCheckUpdates !== false,
+      autoDownloadUpdates: obj(root.toolDownloads).autoDownloadUpdates === true,
+    },
+    mobile: {
+      relayUrls:
+        typeof obj(root.mobile).relayUrls === "string"
+          ? String(obj(root.mobile).relayUrls).trim()
+          : DEFAULT_SETTINGS.mobile.relayUrls,
     },
     settingsSync: Object.fromEntries(
       Object.entries(DEFAULT_SETTINGS_SYNC).map(([key, fallback]) => {
@@ -612,6 +667,14 @@ export function validateSettings(raw: Settings | unknown): ValidSettings {
       showCost: bool(agents.showCost, d.agents.showCost),
       smoothText: bool(agents.smoothText, d.agents.smoothText),
       fitWindowWidth: bool(agents.fitWindowWidth, d.agents.fitWindowWidth),
+      dictationButton: bool(agents.dictationButton, d.agents.dictationButton),
+      readAloudVoice: str(agents.readAloudVoice, d.agents.readAloudVoice),
+      readAloudSpeed: oneOf(
+        agents.readAloudSpeed,
+        ["slow", "normal", "fast", "faster", "fastest"] as const,
+        d.agents.readAloudSpeed,
+      ),
+      readRepliesAloud: bool(agents.readRepliesAloud, d.agents.readRepliesAloud),
       chatUseUiFont: bool(agents.chatUseUiFont, d.agents.chatUseUiFont),
       chatFontFamily: str(agents.chatFontFamily, d.agents.chatFontFamily),
       chatFontFallback: str(agents.chatFontFallback, d.agents.chatFontFallback),
@@ -644,6 +707,8 @@ export function validateSettings(raw: Settings | unknown): ValidSettings {
       memory: agentMemorySettings(agents.memory),
       plugins: agentPluginSettings(agents.plugins),
       automations: agentAutomationSettings(agents.automations),
+      swarm: agentSwarmSettings(agents.swarm),
+      observability: agentObservabilitySettings(agents.observability),
     },
     mcpServer: {
       enabled: bool(obj(root.mcpServer).enabled, d.mcpServer.enabled),
@@ -660,6 +725,7 @@ export function validateSettings(raw: Settings | unknown): ValidSettings {
         d.mcpServer.backgroundProjects,
       ),
       backgroundProjectPaths: [...new Set(stringList(obj(root.mcpServer).backgroundProjectPaths))],
+      disabledTools: [...new Set(stringList(obj(root.mcpServer).disabledTools))],
       backgroundIdleMinutes: num(
         obj(root.mcpServer).backgroundIdleMinutes,
         d.mcpServer.backgroundIdleMinutes,
@@ -673,6 +739,18 @@ export function validateSettings(raw: Settings | unknown): ValidSettings {
         true,
       ),
     },
+    webServer: (() => {
+      const ws = obj(root.webServer);
+      const text = (v: unknown) => (typeof v === "string" ? v : "");
+      const port = typeof ws.port === "number" && Number.isInteger(ws.port) && ws.port >= 1 && ws.port <= 65535;
+      return {
+        username: text(ws.username),
+        password: text(ws.password),
+        token: text(ws.token),
+        port: port ? (ws.port as number) : null,
+        host: typeof ws.host === "string" && ws.host.trim() ? ws.host : null,
+      };
+    })(),
     ...validateWorkflow(root),
   };
 }

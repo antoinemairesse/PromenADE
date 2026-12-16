@@ -52,15 +52,28 @@ function FullIcon() {
 
 const leftBar = () => document.querySelector<HTMLElement>('[data-stripe-side="left"]');
 
-/** The left bar, followed as the workbench renders it again. */
-function useLeftBar(): HTMLElement | null {
+/**
+ * The left bar, followed as the workbench renders it again. Watching every change under the
+ * body would run on each keystroke and scroll of a big IDE (and the webview records each one),
+ * so while the bar is on the page only its line of ancestors is watched, for the bar or one of
+ * them leaving it; the whole body only while there is no bar.
+ */
+export function useLeftBar(): HTMLElement | null {
   const [bar, setBar] = useState(leftBar);
   useEffect(() => {
+    let current: HTMLElement | null = null;
     const observer = new MutationObserver(() => {
-      const now = leftBar();
-      setBar((b) => (b === now ? b : now));
+      if (!current?.isConnected) follow();
     });
-    observer.observe(document.body, { childList: true, subtree: true });
+    const follow = () => {
+      current = leftBar();
+      const now = current;
+      setBar((b) => (b === now ? b : now));
+      observer.disconnect();
+      if (!now) observer.observe(document.body, { childList: true, subtree: true });
+      else for (let n = now.parentNode; n; n = n.parentNode) observer.observe(n, { childList: true });
+    };
+    follow();
     return () => observer.disconnect();
   }, []);
   return bar;
