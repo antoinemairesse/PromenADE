@@ -1,5 +1,5 @@
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { readdirSync, readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { activate, followPopups } from "./index";
 
@@ -30,7 +30,36 @@ const selectors = (text: string) =>
     .map((block) => block.split("{")[0]!.trim())
     .filter((sel) => sel && !sel.startsWith("@"));
 
+/** Upstream's CSS module files (PromenADE's own `ade-*` features aside), by path. */
+const upstreamModules = () => {
+  const src = resolve(import.meta.dirname, "../..");
+  return readdirSync(src, { recursive: true, encoding: "utf8" })
+    .filter((path) => path.endsWith(".module.css") && !/(^|[\\/])ade-/.test(path))
+    .map((path) => readFileSync(join(src, path), "utf8"));
+};
+
 describe("Claude look", () => {
+  it("only names classes upstream still defines, so a change to its markup shows here", () => {
+    const css = read("claudeLook.css").replace(/\/\*[\s\S]*?\*\//g, "");
+    const names = [...new Set([...css.matchAll(/\[class\*="_([\w-]+)_"\]/g)].map((m) => m[1]!))];
+    expect(names).toContain("fieldWrap");
+    const modules = upstreamModules();
+    const missing = names.filter((name) => !modules.some((text) => new RegExp(`\\.${name}(?![\\w-])`).test(text)));
+    expect(missing).toEqual([]);
+  });
+
+  it("lays out upstream's composer by its parts: the text, then the bar's leading, toolbar and actions", () => {
+    const composer = read("../agents/Composer.module.css");
+    for (const part of ["fieldWrap", "field", "bar", "leading", "toolbar", "actions"])
+      expect(composer).toMatch(new RegExp(`\\.${part}\\s*\\{`));
+    const markup = read("../agents/Composer.tsx");
+    expect(markup).toContain("data-agent-composer");
+    expect(markup).toContain("data-composer-toolbar");
+    const css = read("claudeLook.css").replace(/\s+/g, " ");
+    expect(css).toContain('[data-agent-composer] > [class*="_fieldWrap_"]');
+    expect(css).toContain('[data-agent-composer] > [class*="_bar_"] > [class*="_actions_"]');
+  });
+
   it("only touches the session view, the New Agent Task page and the popups opened from them", () => {
     const view = selectors(read("claudeLook.css")).flatMap(parts);
     expect(view.length).toBeGreaterThan(10);

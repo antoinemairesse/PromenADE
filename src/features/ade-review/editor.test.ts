@@ -1,49 +1,52 @@
 import { describe, expect, it } from "vitest";
 import { EditorState } from "@codemirror/state";
 import { reviewDecorations } from "./editor";
+import type { ReviewDiff } from "./diffLines";
 
 const doc = EditorState.create({ doc: "one\ntwo\nthree\nfour" });
 
-function describeDecorations(marks: Parameters<typeof reviewDecorations>[1]) {
+function describeDecorations(diff: ReviewDiff) {
   const out: string[] = [];
-  reviewDecorations(doc, marks).between(0, doc.doc.length, (from, _to, deco) => {
+  reviewDecorations(doc, diff).between(0, doc.doc.length, (from, to, deco) => {
     const line = doc.doc.lineAt(from).number - 1;
-    const spec = deco.spec as { class?: string; block?: boolean; side?: number; widget?: { text?: string } };
+    const spec = deco.spec as { class?: string; block?: boolean; side?: number; widget?: unknown };
     const col = from - doc.doc.lineAt(from).from;
     if (spec.block) out.push(`removed@${line}${spec.side! > 0 ? ":after" : ""}`);
-    else if (spec.widget) out.push(`struck "${spec.widget.text}"@${line}:${col}`);
-    else if (deco.spec.attributes === undefined && _to > from)
-      out.push(`${spec.class}@${line}:${col}-${_to - doc.doc.lineAt(from).from}`);
+    else if (to > from) out.push(`${spec.class}@${line}:${col}-${to - doc.doc.lineAt(from).from}`);
     else out.push(`${spec.class}@${line}`);
   });
   return out;
 }
 
+const row = (text: string, oldLine = 1) => ({ text, oldLine, words: [] });
+
 describe("reviewDecorations", () => {
-  it("highlights changed lines and shows removed text above the line it preceded", () => {
+  it("shows changed lines green and the removed ones above the line they preceded", () => {
     expect(
-      describeDecorations({ added: [0], modified: [2], inline: [], removals: [{ line: 2, lines: ["old three"] }] }),
-    ).toEqual(["ade-review-added@0", "removed@2", "ade-review-modified@2"]);
+      describeDecorations({
+        added: [
+          { line: 0, words: [] },
+          { line: 2, words: [] },
+        ],
+        removed: [{ line: 2, rows: [row("old three")] }],
+      }),
+    ).toEqual(["cm-openidea-lineBg ade-review-added@0", "removed@2", "cm-openidea-lineBg ade-review-added@2"]);
   });
 
-  it("shows text removed at the end of the file after the last line", () => {
-    expect(
-      describeDecorations({ added: [], modified: [], inline: [], removals: [{ line: 4, lines: ["tail"] }] }),
-    ).toEqual(["removed@3:after"]);
+  it("shows lines removed at the end of the file after the last line", () => {
+    expect(describeDecorations({ added: [], removed: [{ line: 4, rows: [row("tail")] }] })).toEqual([
+      "removed@3:after",
+    ]);
   });
 
   it("ignores lines past the end of the document", () => {
-    expect(describeDecorations({ added: [7], modified: [9], inline: [], removals: [] })).toEqual([]);
+    expect(describeDecorations({ added: [{ line: 7, words: [] }], removed: [] })).toEqual([]);
   });
 
-  it("shows a change within its line: new text highlighted, removed text struck through", () => {
-    expect(
-      describeDecorations({
-        added: [],
-        modified: [1],
-        inline: [{ line: 1, inserted: [[0, 3]], removed: [{ at: 0, text: "old" }] }],
-        removals: [],
-      }),
-    ).toEqual(["ade-review-modified@1", 'struck "old"@1:0', "ade-review-inserted-text@1:0-3"]);
+  it("marks the words that changed in a line", () => {
+    expect(describeDecorations({ added: [{ line: 1, words: [[0, 3]] }], removed: [] })).toEqual([
+      "cm-openidea-lineBg ade-review-added@1",
+      "ade-review-added-word@1:0-3",
+    ]);
   });
 });

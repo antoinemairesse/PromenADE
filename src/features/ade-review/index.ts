@@ -9,11 +9,20 @@ import { registerActions } from "@/platform/actions";
 import { onIdeEvent } from "@/platform/ipc";
 import { useProject } from "@/platform/project";
 import { lazyComponent } from "@/ui";
-import { registerEditorKind, registerToolWindow, toolWindowService } from "@/workbench/contributions";
-import { chooseReviewLanguage, reviewWithAi } from "./aiReview";
+import { registerEditorKind, registerOverlay, registerToolWindow, toolWindowService } from "@/workbench/contributions";
+import { chooseNoteStyle, chooseReviewLanguage, openReviewDialog, reviewWithAi } from "./aiReview";
+import { followReviewPersistence } from "./persist";
+import { ReviewAiDialog } from "./ReviewAiDialog";
 import { followLineStats } from "./stats";
-import { annotationEditorExtension, annotationsAt, toggleAnnotationsAt } from "./annotations";
+import {
+  annotationEditorExtension,
+  annotationsAt,
+  toggleAllAnnotations,
+  toggleAnnotationsAt,
+  useAnnotations,
+} from "./annotations";
 import { reviewEditorExtension } from "./editor";
+import { expandUnchanged, hasUnchangedFolds } from "./foldUnchanged";
 import { MERGE_REQUEST_KIND, openMergeRequestPage } from "./mergeRequest";
 import { adjacentFile } from "./model";
 import { groupFiles, usePlan } from "./plan";
@@ -77,6 +86,8 @@ function followRepository(): () => void {
 export function activate(): () => void {
   const disposers = [
     followLineStats(),
+    followReviewPersistence(),
+    registerOverlay({ id: "promenade.review.aiDialog", component: ReviewAiDialog }),
     registerToolWindow({
       id: REVIEW_TOOL_WINDOW,
       title: "Review",
@@ -149,11 +160,11 @@ export function activate(): () => void {
       {
         id: "promenade.review.mergeRequest",
         title: "Open Merge Request Page",
-        description: "The AI review as a whole: what the changes do, the risks, the questions and the review order.",
+        description: "The AI review as a whole: what the changes do, the risks and the review order.",
         category: "Review",
         icon: "toolwindow-pull-requests",
         when: "projectOpen",
-        keywords: ["merge request", "overview", "risks", "questions", "review"],
+        keywords: ["merge request", "overview", "risks", "review"],
         run: () => void openMergeRequestPage(),
       },
       {
@@ -188,6 +199,32 @@ export function activate(): () => void {
         },
       },
       {
+        id: "promenade.review.aiWithOptions",
+        title: "Review with AI…",
+        description:
+          "Chooses the session that reviews the changes and tells the reviewer what to know or focus on before it starts.",
+        category: "Review",
+        icon: "more-horizontal",
+        when: "projectOpen",
+        keywords: ["ai", "agent", "claude", "review", "context", "prompt", "session"],
+        enabled: () => {
+          const s = useReview.getState();
+          return s.active && s.status === "ready" && s.files.length > 0;
+        },
+        run: () => openReviewDialog(),
+      },
+      {
+        id: "promenade.review.noteStyle",
+        title: "Review Note Style…",
+        description: "Chooses how the AI review writes its notes on the code.",
+        category: "Review",
+        when: "projectOpen",
+        keywords: ["ai", "review", "note", "style", "format", "annotation"],
+        run: async () => {
+          await chooseNoteStyle();
+        },
+      },
+      {
         id: "promenade.review.language",
         title: "Review Language…",
         description: "Chooses the language the AI review is written in.",
@@ -212,6 +249,33 @@ export function activate(): () => void {
         run: () => {
           const at = caretLine();
           if (at) toggleAnnotationsAt(at.path, at.line);
+        },
+      },
+      {
+        id: "promenade.review.annotations.expandAll",
+        title: "Expand All Notes",
+        description: "Keeps every note of the review open in the editor, those the agent adds later too.",
+        category: "Review",
+        icon: "expand-all",
+        when: "projectOpen",
+        keywords: ["notes", "annotations", "explanations", "unfold", "expand", "ai", "review"],
+        toggled: () => useAnnotations.getState().all,
+        run: () => toggleAllAnnotations(),
+      },
+      {
+        id: "promenade.review.expandUnchanged",
+        title: "Expand Unchanged Lines",
+        description: "Shows the unchanged code the review folded in the file in the editor.",
+        category: "Review",
+        when: "projectOpen",
+        keywords: ["unfold", "expand", "unchanged", "context", "diff"],
+        enabled: () => {
+          const view = activeEditor()?.view;
+          return !!view && hasUnchangedFolds(view.state);
+        },
+        run: () => {
+          const view = activeEditor()?.view;
+          if (view) expandUnchanged(view);
         },
       },
       {

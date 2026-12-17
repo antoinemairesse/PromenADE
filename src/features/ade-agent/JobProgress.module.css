@@ -1,19 +1,24 @@
 .job {
   display: flex;
-  align-items: center;
-  gap: var(--space-2);
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--space-1) var(--space-2);
   margin: var(--space-1-5) var(--space-2) 0;
-  padding: 6px 8px;
-  border: 1px solid var(--border);
+  padding: 7px 8px;
+  border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--border));
   border-radius: var(--radius-control);
-  background: var(--bg-toolbar-hover);
+  background: color-mix(in srgb, var(--accent) 6%, var(--bg-toolbar-hover));
   font-size: var(--fs-small);
 }
 .job[data-waiting] {
   border-color: var(--warning);
+  background: color-mix(in srgb, var(--warning) 7%, transparent);
 }
 .text {
+  display: flex;
   flex: 1;
+  flex-direction: column;
+  gap: var(--space-0-5);
   min-width: 0;
 }
 .label {
@@ -21,19 +26,120 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* Under the text, the whole width of the card. */
+.meter {
+  display: flex;
+  flex: 1 0 100%;
+  align-items: center;
+  gap: var(--space-2);
+  padding-inline-start: 22px;
+}
+.count {
+  flex: none;
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
 .activity {
   overflow: hidden;
   color: var(--fg-muted);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.dot {
+
+/* The agent at work: a dot breathing out a ring; amber and still while it waits for an answer. */
+.mark {
+  position: relative;
   flex: none;
   width: 8px;
   height: 8px;
+  margin: 5px 3px 0;
   border-radius: 50%;
+  background: var(--accent);
+}
+.mark::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: var(--accent);
+  animation: ripple 1.6s var(--ease) infinite;
+}
+.job[data-waiting] .mark {
   background: var(--warning);
 }
+.job[data-waiting] .mark::after {
+  display: none;
+}
+
+/* How far it got: filled to the count, a sheen running along; without a count, a sliding segment. */
+.bar {
+  position: relative;
+  flex: 1;
+  height: 3px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+}
+.fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: inherit;
+  background:
+    linear-gradient(90deg, transparent, color-mix(in srgb, var(--bg-island) 55%, transparent), transparent) 0 0 / 40%
+      100% no-repeat,
+    var(--accent);
+  animation: sheen 1.8s linear infinite;
+  transition: width var(--dur-slow) var(--ease);
+}
+.bar[data-indeterminate] .fill {
+  width: 30%;
+  background: var(--accent);
+  animation: slide 1.5s var(--ease) infinite;
+}
+@keyframes ripple {
+  from {
+    opacity: 0.55;
+    transform: scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: scale(2.8);
+  }
+}
+@keyframes sheen {
+  from {
+    background-position:
+      -60% 0,
+      0 0;
+  }
+  to {
+    background-position:
+      160% 0,
+      0 0;
+  }
+}
+@keyframes slide {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(340%);
+  }
+}
+/* Reduced motion: everything stands still (the sliding segment rests at the start). */
+:global(:root[data-reduce-motion]) .mark::after,
+:global(:root[data-reduce-motion]) .fill,
+:global(:root[data-reduce-motion]) .bar[data-indeterminate] .fill {
+  animation: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .mark::after,
+  .fill,
+  .bar[data-indeterminate] .fill {
+    animation: none;
+  }
+}
+
 .open {
   flex: none;
   padding: 0 6px;

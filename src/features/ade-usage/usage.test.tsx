@@ -70,7 +70,7 @@ describe("UsageStatus", () => {
     expect(container).toBeEmptyDOMElement();
   });
 
-  it("shows the tightest window, and every window and session in its popover", () => {
+  it("shows a donut of the 5-hour window, the tightest window, and every window and session in its popover", () => {
     useAgents.setState({
       limits: new Map([["claude", [limit("five_hour", 42), limit("seven_day", 91, NOW + 50 * HOUR)]]]),
       tasks: new Map([["t1", task("t1", "running")]]),
@@ -79,6 +79,8 @@ describe("UsageStatus", () => {
     const button = screen.getByRole("button", { name: /Claude/ });
     expect(button.textContent).toBe("Claude7d 91%");
     expect(button.dataset.level).toBe("critical");
+    // The donut is the 5-hour window's, not the tightest one's.
+    expect(button.querySelector("svg")?.dataset.heat).toBe("blue");
     fireEvent.click(button);
     expect(screen.getByText("5-hour limit")).toBeTruthy();
     expect(screen.getByText("42% · resets in 2h 00m")).toBeTruthy();

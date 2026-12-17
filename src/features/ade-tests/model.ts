@@ -1,6 +1,6 @@
 /**
  * Test mode (feature 5): finds the tests of a file and what each one checks, to show every test
- * body as one line. Pytest (`def test_…`), JUnit / Quarkus (`@Test` methods) and Jest / Vitest
+ * body as one line. Pytest and Django (`def test_…`, in `test_*.py` or an app's `tests.py`), JUnit / Quarkus (`@Test` methods) and Jest / Vitest
  * (`it(…)`, `test(…)`) are recognised from the text alone, line by line: no language server
  * needed, and a file that does not parse still shows its tests.
  */
@@ -17,6 +17,8 @@ export interface FoundTest {
 
 const TEST_FILE = [
   /(^|\/)test_[^/]*\.py$/,
+  // Django's own layout: an app's `tests.py` (or `tests_views.py` beside it).
+  /(^|\/)tests?(_[^/]*)?\.py$/,
   /_test\.py$/,
   /(^|\/)tests?\/.*\.py$/,
   /(Test|Tests|IT)\.(java|kt)$/,

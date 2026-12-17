@@ -1,6 +1,6 @@
 /**
  * The merge request page (see `mergeRequest.ts`): the agent's review as a whole, read like a
- * merge request's description, then its risks, its questions and the review order.
+ * merge request's description, then its risks and the review order with each file's mark.
  */
 import { Markdown } from "@/features/agents/Markdown";
 import { tx } from "@/platform/i18n";
@@ -8,7 +8,7 @@ import { Icon, fileIconName } from "@/ui";
 import { useAnnotations, annotationsOf } from "./annotations";
 import { unexplained } from "./blocks";
 import { openAt } from "./mergeRequest";
-import { groupFiles, usePlan, type PlannedFile, type PlanPoint, type Risk } from "./plan";
+import { groupFiles, scoreLevel, usePlan, type PlannedFile, type PlanPoint, type Risk } from "./plan";
 import { openReviewFile } from "./ReviewView";
 import { useLineStats } from "./stats";
 import { useReview } from "./store";
@@ -43,7 +43,7 @@ function Points({
 }: {
   title: string;
   icon: string;
-  kind: "risk" | "question";
+  kind: "risk";
   points: readonly PlanPoint[];
   rel: (path: string) => string;
 }) {
@@ -87,6 +87,16 @@ function OrderRow({ p }: { p: PlannedFile }) {
             {p.entry && p.entry.risk !== "trivial" && (
               <span className={styles.risk} data-risk={p.entry.risk}>
                 {RISK_LABEL[p.entry.risk]()}
+              </span>
+            )}
+            {p.entry?.score !== undefined && (
+              <span
+                className={styles.score}
+                data-level={scoreLevel(p.entry.score)}
+                aria-label={tx`Quality ${p.entry.score}/10`}
+                data-tooltip={tx("Quality of the change, as the AI reviewer marked it")}
+              >
+                {p.entry.score}/10
               </span>
             )}
           </span>
@@ -138,12 +148,7 @@ export function MergeRequestPage() {
             <Markdown text={plan.overview} cwd={root ?? ""} />
           </section>
         )}
-        {plan && (
-          <>
-            <Points title={tx("Risks")} icon="warning" kind="risk" points={plan.risks} rel={rel} />
-            <Points title={tx("Questions")} icon="help" kind="question" points={plan.questions} rel={rel} />
-          </>
-        )}
+        {plan && <Points title={tx("Risks")} icon="warning" kind="risk" points={plan.risks} rel={rel} />}
         {files.length > 0 && (
           <section className={styles.section} aria-label={tx("Review order")}>
             <h2 className={styles.h2}>{plan ? tx("Review order") : tx("Changed files")}</h2>

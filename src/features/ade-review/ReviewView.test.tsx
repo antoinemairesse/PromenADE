@@ -1,7 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 
-const mocks = vi.hoisted(() => ({ openFile: vi.fn(), settingsSet: vi.fn() }));
+const mocks = vi.hoisted(() => ({ openFile: vi.fn(), settingsSet: vi.fn(), openPage: vi.fn() }));
+vi.mock("./mergeRequest", async (original) => ({
+  ...(await original<typeof import("./mergeRequest")>()),
+  openMergeRequestPage: mocks.openPage,
+}));
 vi.mock("@/platform/ipc", async (original) => {
   const real = await original<typeof import("@/platform/ipc")>();
   return { ...real, commands: { ...real.commands, settingsSet: mocks.settingsSet } };
@@ -19,6 +23,7 @@ import { resetViewed, useViewed } from "./viewed";
 import { useLineStats } from "./stats";
 import { useReviewLanguage } from "./aiReview";
 import { addDraft, resetDrafts, useDrafts } from "@/features/ade-comment/drafts";
+import { clearPlan, setPlan } from "./plan";
 
 const project = (isGit: boolean) =>
   useProject.setState({ project: { root: "/repo", name: "repo", isGit, trusted: true } as unknown as ProjectInfo });
@@ -34,6 +39,7 @@ afterEach(() => {
   useProject.setState({ project: null });
   useLineStats.setState({ base: null, stats: {} });
   resetDrafts();
+  clearPlan();
 });
 
 describe("ReviewView", () => {
@@ -132,5 +138,63 @@ describe("ReviewView", () => {
     expect(screen.getByText("2 comments not sent")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Send to Agent" })).toBeEnabled();
     useDrafts.setState({ sending: true });
+  });
+
+  it("opens the merge request page from anywhere in the AI review, and shows each file's mark", () => {
+    useReview.setState({
+      active: true,
+      status: "ready",
+      root: "/repo",
+      target: "origin/main",
+      base: "b",
+      files: [
+        { path: "/repo/a.ts", rel: "a.ts", kind: "modified", oldRel: null },
+        { path: "/repo/b.ts", rel: "b.ts", kind: "modified", oldRel: null },
+      ],
+    });
+    setPlan({
+      summary: "Adds retries",
+      overview: null,
+      risks: [{ text: "Blocks", path: null, line: null }],
+      files: [
+        { path: "/repo/a.ts", risk: "high", summary: "the retry loop", focus: "the sleep", test: false, score: 4 },
+        { path: "/repo/b.ts", risk: "low", summary: "config", focus: null, test: false, score: 9 },
+      ],
+    });
+    render(<ReviewView />);
+    fireEvent.click(screen.getByText("Adds retries"));
+    expect(mocks.openPage).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByText("1 risk"));
+    expect(mocks.openPage).toHaveBeenCalledTimes(2);
+    // Clear works on its own, without opening the page.
+    fireEvent.click(screen.getByRole("button", { name: "Clear AI Review" }));
+    expect(mocks.openPage).toHaveBeenCalledTimes(2);
+    expect(screen.queryByText("Adds retries")).toBeNull();
+  });
+
+  it("shows the mark out of 10 on the file rows, without the file's summary", () => {
+    useReview.setState({
+      active: true,
+      status: "ready",
+      root: "/repo",
+      target: "origin/main",
+      base: "b",
+      files: [{ path: "/repo/a.ts", rel: "a.ts", kind: "modified", oldRel: null }],
+    });
+    setPlan({
+      summary: null,
+      overview: null,
+      risks: [],
+      files: [{ path: "/repo/a.ts", risk: "high", summary: "the retry loop", focus: null, test: false, score: 4 }],
+    });
+    render(<ReviewView />);
+    expect(screen.getByLabelText("Quality 4/10")).toHaveAttribute("data-level", "low");
+    expect(screen.queryByText("the retry loop")).toBeNull();
+  });
+
+  it("shows rows standing in for the files while the review loads", () => {
+    useReview.setState({ active: true, status: "loading", root: "/repo", files: [] });
+    const { container } = render(<ReviewView />);
+    expect(container.querySelectorAll("li[class*=skeletonRow]").length).toBeGreaterThan(0);
   });
 });

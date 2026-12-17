@@ -17,6 +17,7 @@ vi.mock("@/features/agents/store", async (original) => ({
 import type { AgentTask } from "@/bindings";
 import { useAgents } from "@/features/agents/store";
 import { EMPTY_ORGANIZE } from "@/features/agents/organize";
+import { claudeModelOf, contextOf, dollars, modelName, priceOf, sessionCost, shortTokens } from "./cost";
 import { ago, foldersOf, listSessions, placeOf, stateOf } from "./model";
 import { SessionsView } from "./SessionsView";
 
@@ -36,7 +37,7 @@ const task = (id: string, over: Partial<AgentTask> = {}) =>
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
-  useAgents.setState({ tasks: new Map(), unread: new Set(), organize: EMPTY_ORGANIZE });
+  useAgents.setState({ tasks: new Map(), entries: new Map(), unread: new Set(), organize: EMPTY_ORGANIZE });
   localStorage.clear();
 });
 
@@ -127,5 +128,84 @@ describe("sessions", () => {
     fireEvent.dragOver(folder, { dataTransfer });
     fireEvent.drop(folder, { dataTransfer });
     expect(useAgents.getState().organize.groupOf.b).toBe("f1");
+  });
+
+  it("name the model a session runs on, from its id or its setting", () => {
+    expect(claudeModelOf("claude-opus-4-5-20251101")).toEqual({ family: "opus", version: 4.5 });
+    expect(claudeModelOf("Sonnet 5.5 · Best for everyday tasks")).toEqual({ family: "sonnet", version: 5.5 });
+    expect(claudeModelOf("opus[1m]")).toEqual({ family: "opus", version: null });
+    expect(claudeModelOf("gpt-5.4")).toBeNull();
+    const setting = (current: string) =>
+      ({
+        config: [
+          {
+            id: "model",
+            category: "model",
+            current,
+            values: [
+              { value: "default", name: "Default (recommended)", description: "Opus 5.5 · Most capable" },
+              { value: "custom", name: "My model (recommended)", description: null },
+            ],
+          },
+        ],
+        model: null,
+      }) as unknown as AgentTask;
+    expect(modelName(setting("default"))).toBe("Opus 5.5");
+    expect(modelName(setting("custom"))).toBe("My model");
+    expect(modelName({ config: [], model: "gpt-5.4" } as unknown as AgentTask)).toBe("gpt-5.4");
+  });
+
+  it("price a session: what the agent reports, else its turns' tokens at the model's API prices", () => {
+    expect(priceOf({ family: "opus", version: 4.1 }).input).toBe(15);
+    expect(priceOf({ family: "opus", version: 4.6 }).input).toBe(5);
+    expect(priceOf({ family: "opus", version: null }).input).toBe(4);
+    const sonnet = { provider: "claude", model: "claude-sonnet-4-6", config: [] } as unknown as AgentTask;
+    expect(sessionCost({ ...sonnet, usage: { used: 1, size: 2, cost: { amount: 1.5, currency: "USD" } } }, [])).toEqual(
+      {
+        amount: 1.5,
+        estimated: false,
+      },
+    );
+    const turn = {
+      type: "user",
+      text: "",
+      attachments: [],
+      turnTokens: { input: 1000, cached: 100_000, output: 2000 },
+    };
+    // 1k in at $3, 100k cached at $0.30, 2k out at $15, per million.
+    expect(sessionCost(sonnet, [turn, turn] as never)).toEqual({ amount: 2 * 0.063, estimated: true });
+    expect(sessionCost(sonnet, [])).toBeNull();
+    expect(sessionCost({ ...sonnet, model: "gpt-5.4" }, [turn] as never)).toBeNull();
+    expect([0.004, 0.42, 12.3, 250].map(dollars)).toEqual(["<$0.01", "$0.42", "$12.30", "$250"]);
+  });
+
+  it("colour the context by how full it is", () => {
+    const at = (used: number) => contextOf({ usage: { used, size: 200_000 } } as AgentTask)?.tone;
+    expect([40_000, 100_000, 159_000, 160_000].map(at)).toEqual(["ok", "warning", "warning", "danger"]);
+    expect(contextOf({ usage: null } as AgentTask)).toBeNull();
+    expect([850, 84_200, 1_200_000].map(shortTokens)).toEqual(["850", "84k", "1.2M"]);
+  });
+
+  it("show each session's model, cost and context on its card", () => {
+    useAgents.setState({
+      tasks: new Map([
+        [
+          "a",
+          task("a", {
+            title: "Fix login",
+            provider: "claude",
+            model: "claude-opus-4-6",
+            config: [],
+            usage: { used: 84_000, size: 200_000, cost: { amount: 0.42, currency: "USD" } },
+          }),
+        ],
+      ]),
+    });
+    render(<SessionsView />);
+    const card = screen.getByText("Fix login").closest("button")!;
+    expect(card.textContent).toContain("Opus 4.6");
+    expect(card.textContent).toContain("$0.42");
+    expect(card.textContent).toContain("84k / 200k");
+    expect(card.querySelector("[data-tone]")?.getAttribute("data-tone")).toBe("ok");
   });
 });

@@ -1,11 +1,13 @@
 /**
  * Review with AI (feature 4): asks an agent session to review the branch's changes and show
- * its review in the IDE with PromenADE's MCP tools: the merge request page with an overview,
- * the risks, the questions and the files in review order (`show_review_plan`), then an
- * explanation above every block of changes (`annotate_code`). The session working on
- * the changes reviews them, else one the user picks or a new one; the user stays where they
- * are while the Review window shows the progress. The review is written in the language the
- * user chose (English by default).
+ * its review in the IDE with PromenADE's MCP tools. The agent skims the changes, shows the merge
+ * request page early with the files in review order (`show_review_plan`), then goes file by
+ * file: it reads the file's changes (and other files when it lacks context) and explains each
+ * block at once (`annotate_code_batch`), so the notes appear as it goes; at the end it completes
+ * the page (overview, risks, a mark per file). The session working on the changes reviews them,
+ * else one the user picks or a new one; "Review with AI…" also lets the user pick the session and
+ * give the reviewer context. The review is written in the language and the note style the user
+ * chose (English and "What / Why / Watch" by default).
  */
 import { create } from "zustand";
 import type { AgentTask } from "@/bindings";
@@ -31,23 +33,63 @@ export const REVIEW_LANGUAGES: Record<string, () => string> = {
 };
 const LANGUAGE_KEY = "promenade.review.language";
 
-function savedLanguage(): string {
+export const NOTE_STYLES = ["structured", "headline", "reviewer"] as const;
+export type NoteStyle = (typeof NOTE_STYLES)[number];
+const STYLE_KEY = "promenade.review.noteStyle";
+
+/** How each note style is named in the UI, and what the agent is told. */
+export const NOTE_STYLE_INFO: Record<NoteStyle, { name: () => string; detail: () => string; prompt: string }> = {
+  structured: {
+    name: () => tx("What / Why / Watch"),
+    detail: () => tx("Short bullets: what the block does, why, what to watch"),
+    prompt:
+      "Write each note as up to three short Markdown bullets: `- **What:**` what the block does, concretely (name the functions, values and conditions); `- **Why:**` the reason, or the effect on users; `- **Watch:**` only when something deserves a careful look (a bug, an edge case, a missing test), with the case that breaks it. A trivial block (imports, renames, formatting) gets a single short line instead.",
+  },
+  headline: {
+    name: () => tx("Headline and paragraph"),
+    detail: () => tx("A bold takeaway, then a few sentences"),
+    prompt:
+      "Write each note as a bold headline of at most 10 words that gives the takeaway, then a short paragraph of 2 to 4 sentences: what the block does, concretely (name the functions, values and conditions), and why; end with what to watch when something deserves a careful look, with the case that breaks it. A trivial block (imports, renames, formatting) gets the headline alone.",
+  },
+  reviewer: {
+    name: () => tx("Reviewer comment"),
+    detail: () => tx("Written to the author, as on a merge request"),
+    prompt:
+      "Write each note as a reviewer's comment on a merge request, addressed to the author: one sentence on what the block does, then say plainly whether it is right, and what is wrong or risky, with the case that breaks it and a concrete suggestion when you have one. Be direct and specific, without praise for its own sake. A trivial block (imports, renames, formatting) gets a single short line.",
+  },
+};
+
+function saved<T extends string>(key: string, fallback: T, allowed?: readonly T[]): T {
   try {
-    return localStorage.getItem(LANGUAGE_KEY) ?? "English";
+    const value = localStorage.getItem(key) as T | null;
+    return value !== null && (!allowed || allowed.includes(value)) ? value : fallback;
   } catch {
-    return "English";
+    return fallback;
   }
 }
 
-export const useReviewLanguage = create<{ language: string }>(() => ({ language: savedLanguage() }));
+function store(key: string, value: string): void {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    // Storage unavailable: the choice holds for this session.
+  }
+}
+
+export const useReviewLanguage = create<{ language: string }>(() => ({ language: saved(LANGUAGE_KEY, "English") }));
 
 export function setReviewLanguage(language: string): void {
   useReviewLanguage.setState({ language });
-  try {
-    localStorage.setItem(LANGUAGE_KEY, language);
-  } catch {
-    // Storage unavailable: the language holds for this session.
-  }
+  store(LANGUAGE_KEY, language);
+}
+
+export const useNoteStyle = create<{ style: NoteStyle }>(() => ({
+  style: saved<NoteStyle>(STYLE_KEY, "structured", NOTE_STYLES),
+}));
+
+export function setNoteStyle(style: NoteStyle): void {
+  useNoteStyle.setState({ style });
+  store(STYLE_KEY, style);
 }
 
 /** Asks the user which language reviews are written in. */
@@ -58,6 +100,14 @@ export async function chooseReviewLanguage(): Promise<void> {
   if (language) setReviewLanguage(language);
 }
 
+/** Asks the user how the review's notes are written. */
+export async function chooseNoteStyle(): Promise<void> {
+  const names = NOTE_STYLES.map((style) => [NOTE_STYLE_INFO[style].name(), style] as const);
+  const chosen = await chooseItem({ title: tx("Review Note Style"), items: names.map(([name]) => name) });
+  const style = names.find(([name]) => name === chosen)?.[1];
+  if (style) setNoteStyle(style);
+}
+
 const KIND: Partial<Record<ReviewFile["kind"], string>> = {
   added: "added",
   untracked: "new, not committed",
@@ -65,23 +115,37 @@ const KIND: Partial<Record<ReviewFile["kind"], string>> = {
   renamed: "renamed",
 };
 
+export interface ReviewPromptOptions {
+  language?: string;
+  style?: NoteStyle;
+  /** Changed files not to review, and the patterns they match. */
+  skipped?: { count: number; patterns: readonly string[] };
+  /** What the user tells the reviewer: the ticket, what to focus on. */
+  context?: string;
+}
+
 /** The message asking a session to review `files`, changed against `target`. */
-export function reviewPrompt(
-  target: string,
-  files: readonly ReviewFile[],
-  language = "English",
-  skipped: { count: number; patterns: readonly string[] } = { count: 0, patterns: [] },
-): string {
+export function reviewPrompt(target: string, files: readonly ReviewFile[], options: ReviewPromptOptions = {}): string {
+  const { language = "English", style = "structured", skipped = { count: 0, patterns: [] } } = options;
+  const context = options.context?.trim();
   const list = files.map((f) => {
     const kind = KIND[f.kind];
     const from = f.oldRel ? ` (from ${f.oldRel})` : "";
     return `- ${f.rel}${from}${kind ? ` [${kind}]` : ""}`;
   });
+  const base = `$(git merge-base HEAD ${target})`;
   const exclude = skipped.count ? ` -- . ${excludePathspecs(skipped.patterns).join(" ")}` : "";
   const notReviewed = skipped.count
     ? [
         "",
-        `${skipped.count} other changed files are not to review (lockfiles, generated code, build output): leave them out, the diff command below already does. They match: ${skipped.patterns.join(", ")}.`,
+        `${skipped.count} other changed files are not to review (lockfiles, generated code, build output): leave them out, the diff commands below already do. They match: ${skipped.patterns.join(", ")}.`,
+      ]
+    : [];
+  const fromUser = context
+    ? [
+        "",
+        "What I want you to know for this review (take it into account):",
+        ...context.split("\n").map((l) => `> ${l}`),
       ]
     : [];
   return [
@@ -90,49 +154,60 @@ export function reviewPrompt(
     "Changed files:",
     ...list,
     ...notReviewed,
+    ...fromUser,
     "",
-    "Show your review in the IDE with the tools of the `openidea` MCP server:",
-    "1. Read every change (`git diff $(git merge-base HEAD " + target + ")" + exclude + "` and the new files).",
-    "2. Call `clear_annotations`, then `show_review_plan` as the merge request's page:",
-    "   - `summary`: what the merge request does, in one or two sentences;",
-    "   - `overview`: Markdown explaining what changes, why and how the pieces fit together, with a ```mermaid diagram when a flow, a sequence or a data model makes it clearer;",
+    "Show your review in the IDE with the tools of the `openidea` MCP server, annotating as you go rather than at the end:",
+    `1. Get the shape of the changes quickly: \`git diff --stat ${base}${exclude}\`, the list above and a skim of what you need to order the files. Do not read every change in full yet.`,
+    "2. Call `clear_annotations`, then `show_review_plan` right away, so the merge request page shows up:",
+    "   - `files`: every changed file in the order to review them (what the others depend on first), with its risk (high: logic, security or data that can break; trivial: renames, formatting, generated code), what changed in one line and what to check closely when it matters; the test files last, with `test: true`;",
+    "   - `summary`: what the merge request does, in one or two sentences (a first take, refined at the end).",
+    `3. Then go file by file, in that order: read the file's changes (\`git diff ${base} -- <file>\`, or the whole file when it is new), read other files when the diff lacks context (callers, definitions, tests), and explain every block of changes of that file at once with one \`annotate_code_batch\` call, before moving on to the next file. Several small files may share a call; never one call per block. \`show_review_plan\` answers with the blocks to explain, and each \`annotate_code_batch\` with the blocks still left.`,
+    `   One note per block, without exception, with its \`level\`: high when it can break behaviour, security or data; medium when it deserves a careful look; low when it is safe or mechanical. ${NOTE_STYLE_INFO[style].prompt} Use \`code\` for identifiers; no headings, no filler, do not repeat the code. Risks of the merge request as a whole go in the plan, not in the notes.`,
+    "4. Once every file is explained, call `show_review_plan` again with `update: true` to complete the page:",
+    "   - `summary`, final, and `overview`: Markdown explaining what changes, why and how the pieces fit together, with a ```mermaid diagram when a flow, a sequence or a data model makes it clearer;",
     "   - `risks`: what can break (behaviour, security, data, performance), each with its `filePath` and `line` when it is about one place;",
-    "   - `questions`: what you want me to confirm, with their place the same way;",
-    "   - `files`: every changed file in the order to review them (what the others depend on first), with its risk (high: logic, security or data that can break; trivial: renames, formatting, generated code), what changed in one line and what to check closely when it matters; the test files last, with `test: true`.",
-    "3. Explain every block of changes, without exception, with `annotate_code_batch`: the notes of a whole file (or of several small files) in one call, never one call per block. `show_review_plan` answers with the list of blocks, and each `annotate_code_batch` answers with the blocks still left. One note per block, saying what it does and why in a few sentences of Markdown (`code`, **bold**, short lists). Risks and questions go in `show_review_plan`, not in these notes.",
-    "4. Answer here with the 3 most important points.",
+    "   - `files`: each file's `path` with its `score`, an integer from 1 to 10 for the quality of its changes (correctness, clarity, tests; 10: nothing to improve), and its `risk` or `focus` when reading it changed your mind.",
+    "5. Answer here with the 3 most important points.",
     "",
     `Write the summaries, the notes and your answer in ${language}.`,
   ].join("\n");
 }
 
 /**
- * The session that reviews: the one working on most of the changed files (the innermost folder,
- * so a worktree's own session), else one the user picks or a new one.
+ * The session working on most of the changed files (the innermost folder, so a worktree's own
+ * session), if any.
  */
-async function reviewer(files: readonly ReviewFile[]): Promise<AgentTask | typeof NEW_SESSION | null> {
+export function workingSession(files: readonly ReviewFile[]): AgentTask | null {
   const sessions = openSessions();
   const votes = new Map<AgentTask, number>();
   for (const f of files) {
     const t = sessionFor(sessions, f.path);
     if (t) votes.set(t, (votes.get(t) ?? 0) + 1);
   }
-  const own = [...votes].sort((a, b) => b[1] - a[1])[0]?.[0];
-  return own ?? chooseSession(tx("Review with Which Session?"));
+  return [...votes].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
+}
+
+export interface ReviewWithAiOptions {
+  /** The session to ask: one of the open ones or a new one; by default, the working one, else asked. */
+  session?: AgentTask | typeof NEW_SESSION;
+  /** What the user tells the reviewer. */
+  context?: string;
 }
 
 /** Asks an agent session to review the running review's changes; false when nothing was sent. */
-export async function reviewWithAi(): Promise<boolean> {
+export async function reviewWithAi(options: ReviewWithAiOptions = {}): Promise<boolean> {
   const { root, target, files, status } = useReview.getState();
   if (!root || !target || status !== "ready" || !files.length) return false;
   // Without the IDE's MCP server the agent can still review, but only answers in its session.
   await ensureIdeMcp();
-  const to = await reviewer(files);
+  const to = options.session ?? workingSession(files) ?? (await chooseSession(tx("Review with Which Session?")));
   if (!to) return false;
   const { skipped } = useReview.getState();
-  const prompt = reviewPrompt(target, files, useReviewLanguage.getState().language, {
-    count: skipped.length,
-    patterns: skippedPatterns(root),
+  const prompt = reviewPrompt(target, files, {
+    language: useReviewLanguage.getState().language,
+    style: useNoteStyle.getState().style,
+    skipped: { count: skipped.length, patterns: skippedPatterns(root) },
+    context: options.context,
   });
   // A review only reads: a session started for it runs in auto mode, so it is not stopped for
   // every command it runs to read the changes.
@@ -141,3 +216,8 @@ export async function reviewWithAi(): Promise<boolean> {
 
 /** The review language's name in the UI. */
 export const languageName = (language: string) => REVIEW_LANGUAGES[language]?.() ?? language;
+
+/** "Review with AI…": the dialog that picks the session and takes the reviewer's context. */
+export const useReviewDialog = create<{ open: boolean }>(() => ({ open: false }));
+export const openReviewDialog = () => useReviewDialog.setState({ open: true });
+export const closeReviewDialog = () => useReviewDialog.setState({ open: false });

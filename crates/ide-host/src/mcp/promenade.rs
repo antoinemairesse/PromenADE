@@ -40,8 +40,8 @@ async fn check_files(paths: Vec<(String, PathBuf)>) -> IdeResult<()> {
     .await
 }
 
-/// Forwards the call to the window, its `filePath`, `files[].path` and the `filePath` of
-/// `risks[]` and `questions[]` resolved.
+/// Forwards the call to the window, its `filePath`, `files[].path`, `notes[].filePath` and the
+/// `filePath` of `risks[]` resolved.
 async fn forward(call: Call) -> IdeResult<Output> {
     call.needs_window()?;
     let mut args = match call.args.clone() {
@@ -72,12 +72,10 @@ async fn forward(call: Call) -> IdeResult<Output> {
                 .map_err(|e| IdeError::invalid(format!("notes[{i}]: {e}")))?;
         }
     }
-    for list in ["risks", "questions"] {
-        if let Some(Value::Array(items)) = args.get_mut(list) {
-            for item in items.iter_mut() {
-                if let Some(raw) = item.get("filePath").and_then(Value::as_str).map(str::to_owned) {
-                    item["filePath"] = ui_path(&call, &raw, None)?;
-                }
+    if let Some(Value::Array(items)) = args.get_mut("risks") {
+        for item in items.iter_mut() {
+            if let Some(raw) = item.get("filePath").and_then(Value::as_str).map(str::to_owned) {
+                item["filePath"] = ui_path(&call, &raw, None)?;
             }
         }
     }
@@ -87,7 +85,7 @@ async fn forward(call: Call) -> IdeResult<Output> {
     Ok(Output::text(answer.unwrap_or_else(|| "Done".into())))
 }
 
-/// A risk or a question about the merge request, optionally tied to a place in the code.
+/// A risk of the merge request, optionally tied to a place in the code.
 fn point_schema(what: &str) -> Value {
     json!({
         "type": "array",
@@ -104,16 +102,26 @@ fn point_schema(what: &str) -> Value {
     })
 }
 
+/// How risky one block of changes is, for the icon at the block.
+fn level_schema() -> Value {
+    json!({
+        "type": "string",
+        "enum": ["low", "medium", "high"],
+        "description": "How risky this block is: high when it can break behaviour, security or data; low for safe, mechanical changes"
+    })
+}
+
 fn show_review_plan() -> Tool {
     Tool::new(
         "show_review_plan",
-        "Shows the user your review of the changes in the IDE, as a merge request page: an overview
-of what the merge request does (Markdown, with Mermaid diagrams when a flow, a sequence or a
-data model makes it clearer), the risks and the questions for the author, and the files in the
-order you recommend reviewing them, each with a risk level and a one-line summary. Tests come
-last, apart (`test: true`). Call it after reading the changes when the user asks you to review
-them; it replaces the previous plan. Its answer lists every block of changes; then explain each
-one with annotate_code, without exception. Paths are relative to the project root.",
+        "Shows the user your review of the changes in the IDE, as a merge request page: a summary,
+an overview of what the merge request does (Markdown, with Mermaid diagrams when a flow, a
+sequence or a data model makes it clearer), the risks, and the files in the order you recommend
+reviewing them, each with a risk level, a one-line summary and a mark out of 10. Tests come last,
+apart (`test: true`). Call it early, once you know the changes, with the files in review order: it
+replaces the previous plan, and its answer lists every block of changes to explain with
+annotate_code_batch, file by file. Call it again with `update: true` at the end: only the fields
+you send change (files merged by path). Paths are relative to the project root.",
         forward,
     )
     .param(Param::optional("summary", ParamType::String, "What the merge request does, in 1 to 3 sentences"))
@@ -123,13 +131,12 @@ one with annotate_code, without exception. Paths are relative to the project roo
         "The merge request page's body in Markdown: what changes and why, how the pieces fit, with ```mermaid diagrams where they help",
     ))
     .schema_param("risks", false, point_schema("What can break: behaviour, security, data, performance"))
-    .schema_param("questions", false, point_schema("What you want the author to confirm or explain"))
     .schema_param(
         "files",
-        true,
+        false,
         json!({
             "type": "array",
-            "description": "Every changed file, in the order to review them: what the rest depends on first, tests last",
+            "description": "Every changed file, in the order to review them: what the rest depends on first, tests last. Required unless `update` is true",
             "items": {
                 "type": "object",
                 "properties": {
@@ -141,37 +148,49 @@ one with annotate_code, without exception. Paths are relative to the project roo
                     },
                     "summary": { "type": "string", "description": "What changed in this file and why, in one line" },
                     "focus": { "type": "string", "description": "Optional: what the reviewer should check closely" },
+                    "score": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 10,
+                        "description": "Optional: your mark for the quality of this file's changes, 1 (poor) to 10 (excellent)"
+                    },
                     "test": { "type": "boolean", "description": "True for test files: they are listed apart, after the code" }
                 },
                 "required": ["path", "risk", "summary"]
             }
         }),
     )
+    .param(Param::optional(
+        "update",
+        ParamType::Boolean,
+        "True to update the plan shown instead of replacing it: the fields given change, the files merge by path",
+    ))
 }
 
 fn annotate_code() -> Tool {
     Tool::new(
         "annotate_code",
         "Explains one block of changes of a file in the IDE editor, as a note the reviewer opens
-from the gutter: what the block does and why, in a few sentences of Markdown. Every block of
-changes gets one, without exception (show_review_plan's answer lists them); risks and questions belong in
-show_review_plan, not here. Notes stay until clear_annotations removes them. Returns the note's
-id and the file's blocks still unexplained.",
+from the gutter: what the block does and why, in Markdown, with how risky it is. Every block of
+changes gets one, without exception (show_review_plan's answer lists them); risks of the whole
+merge request belong in show_review_plan. Notes stay until clear_annotations removes them.
+Returns the note's id and the file's blocks still unexplained.",
         forward,
     )
     .param(Param::required("filePath", ParamType::String, "Path relative to the project root"))
     .param(Param::required("line", ParamType::Integer, "1-based first line of the block"))
     .param(Param::optional("endLine", ParamType::Integer, "1-based last line of the block"))
     .param(Param::required("text", ParamType::String, "The explanation, in Markdown"))
+    .schema_param("level", false, level_schema())
 }
 
 fn annotate_code_batch() -> Tool {
     Tool::new(
         "annotate_code_batch",
-        "annotate_code for many blocks at once: the notes of a whole file, or of several files, in
-one call. Prefer it to annotate_code as soon as there is more than one block to explain: a large
-merge request then takes a few calls instead of one per block. Returns how many notes were added
-and the blocks still unexplained.",
+        "annotate_code for many blocks at once: the notes of a whole file, or of several small
+files, in one call. Prefer it to annotate_code as soon as there is more than one block to
+explain; send each file's notes as soon as you have read it, before moving on to the next file.
+Returns how many notes were added and the blocks still unexplained.",
         forward,
     )
     .schema_param(
@@ -186,7 +205,8 @@ and the blocks still unexplained.",
                     "filePath": { "type": "string", "description": "Path relative to the project root" },
                     "line": { "type": "integer", "description": "1-based first line of the block" },
                     "endLine": { "type": "integer", "description": "1-based last line of the block" },
-                    "text": { "type": "string", "description": "The explanation, in Markdown" }
+                    "text": { "type": "string", "description": "The explanation, in Markdown" },
+                    "level": level_schema()
                 },
                 "required": ["filePath", "line", "text"]
             }

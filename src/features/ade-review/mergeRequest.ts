@@ -1,8 +1,8 @@
 /**
  * The merge request page: the AI review as a whole, in an editor tab of its own. What the
- * changes do (the agent's overview, with diagrams), the risks and the questions for the author
- * with links to their place in the code, and the files in the recommended order with how many
- * of their blocks of changes are explained.
+ * changes do (the agent's overview, with diagrams), the risks with links to their place in the
+ * code, and the files in the recommended order with their mark and how many of their blocks of
+ * changes are explained.
  */
 import { editorService, maybeEditorService } from "@/workbench/contributions";
 

@@ -112,9 +112,6 @@
 .point[data-kind="risk"] > svg {
   color: var(--warning);
 }
-.point[data-kind="question"] > svg {
-  color: var(--accent);
-}
 .pointBody {
   display: flex;
   flex-direction: column;
@@ -214,6 +211,26 @@
   color: var(--warning);
 }
 .risk[data-risk="low"] {
+  background: color-mix(in srgb, var(--vcs-added) 15%, transparent);
+  color: var(--vcs-added);
+}
+/* The reviewer's mark out of 10: red when poor, amber when fair, green when good. */
+.score {
+  padding: 0 7px;
+  border-radius: 6px;
+  font-family: var(--font-ui);
+  font-size: var(--fs-small);
+  font-variant-numeric: tabular-nums;
+}
+.score[data-level="low"] {
+  background: color-mix(in srgb, var(--danger) 18%, transparent);
+  color: var(--danger);
+}
+.score[data-level="mid"] {
+  background: color-mix(in srgb, var(--warning) 18%, transparent);
+  color: var(--warning);
+}
+.score[data-level="high"] {
   background: color-mix(in srgb, var(--vcs-added) 15%, transparent);
   color: var(--vcs-added);
 }

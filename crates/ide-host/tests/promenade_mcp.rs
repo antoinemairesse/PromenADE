@@ -114,7 +114,7 @@ async fn annotate_code_batch_resolves_the_file_of_every_note() {
     let h = Harness::new();
     let notes = json!([
         {"filePath":"src/a.txt","line":1,"text":"first"},
-        {"filePath":"src/b.txt","line":2,"endLine":3,"text":"second"}
+        {"filePath":"src/b.txt","line":2,"endLine":3,"text":"second","level":"high"}
     ]);
     let (result, requests) = h.call("annotate_code_batch", json!({"notes": notes}), Some("2 notes added.")).await;
     assert_eq!(result.unwrap(), "2 notes added.");
@@ -122,6 +122,7 @@ async fn annotate_code_batch_resolves_the_file_of_every_note() {
     assert_eq!(tool, "annotate_code_batch");
     assert_eq!(args["notes"][0]["filePath"], h.ui_path("src/a.txt"));
     assert_eq!(args["notes"][1]["filePath"], h.ui_path("src/b.txt"));
+    assert_eq!(args["notes"][1]["level"], "high");
 
     let bad =
         json!({"notes":[{"filePath":"src/a.txt","line":1,"text":"x"},{"filePath":"src/nope.txt","line":1,"text":"y"}]});
@@ -161,19 +162,28 @@ async fn show_review_plan_resolves_every_file() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn show_review_plan_resolves_the_places_of_risks_and_questions() {
+async fn show_review_plan_resolves_the_places_of_risks() {
     let h = Harness::new();
     let plan = json!({
-        "files": [{"path":"src/a.txt","risk":"high","summary":"core change"}],
-        "risks": [{"text":"Shared state","filePath":"src/a.txt","line":2}, {"text":"No place"}],
-        "questions": [{"text":"Why?","filePath":"src/b.txt"}]
+        "files": [{"path":"src/a.txt","risk":"high","summary":"core change","score":7}],
+        "risks": [{"text":"Shared state","filePath":"src/a.txt","line":2}, {"text":"No place"}]
     });
     let (_, requests) = h.call("show_review_plan", plan, None).await;
     let [McpUiRequest::Promenade { args, .. }] = requests.as_slice() else { panic!("{requests:?}") };
     assert_eq!(args["risks"][0]["filePath"], h.ui_path("src/a.txt"));
     assert_eq!(args["risks"][0]["line"], 2);
     assert!(args["risks"][1].get("filePath").is_none());
-    assert_eq!(args["questions"][0]["filePath"], h.ui_path("src/b.txt"));
+    assert_eq!(args["files"][0]["score"], 7);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn show_review_plan_updates_without_files() {
+    let h = Harness::new();
+    let (result, requests) =
+        h.call("show_review_plan", json!({"update":true,"summary":"Retries webhooks"}), Some("Plan updated.")).await;
+    assert_eq!(result.unwrap(), "Plan updated.");
+    let [McpUiRequest::Promenade { args, .. }] = requests.as_slice() else { panic!("{requests:?}") };
+    assert_eq!(args, &json!({"update": true, "summary": "Retries webhooks"}));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -213,4 +223,13 @@ async fn the_tools_are_listed_with_their_schemas() {
     assert_eq!(plan.input_schema["properties"]["files"]["items"]["required"], json!(["path", "risk", "summary"]));
     assert_eq!(plan.input_schema["properties"]["risks"]["items"]["required"], json!(["text"]));
     assert!(plan.input_schema["properties"]["overview"].is_object());
+    assert!(plan.input_schema["properties"]["questions"].is_null(), "the plan has no questions");
+    assert_eq!(plan.input_schema["properties"]["files"]["items"]["properties"]["score"]["maximum"], 10);
+    assert_eq!(plan.input_schema["properties"]["update"]["type"], "boolean");
+    assert!(!plan.input_schema["required"].as_array().unwrap().contains(&json!("files")));
+    let level = json!(["low", "medium", "high"]);
+    let annotate = tools.iter().find(|t| t.name == "annotate_code").unwrap();
+    assert_eq!(annotate.input_schema["properties"]["level"]["enum"], level);
+    let batch = tools.iter().find(|t| t.name == "annotate_code_batch").unwrap();
+    assert_eq!(batch.input_schema["properties"]["notes"]["items"]["properties"]["level"]["enum"], level);
 }

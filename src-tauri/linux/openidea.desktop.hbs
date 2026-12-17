@@ -1,3 +1,5 @@
+# PromenADE: the windows' WM_CLASS is the app identifier (tauri.conf.json enableGTKAppId), so
+# GNOME's dock and Alt-Tab find this entry (its icon and name) for them.
 # Based on Tauri's template: https://github.com/tauri-apps/tauri/blob/tauri-cli-v2.13.0/crates/tauri-bundler/src/bundle/linux/freedesktop/main.desktop
 [Desktop Entry]
 Categories={{categories}}
@@ -5,7 +7,7 @@ Categories={{categories}}
 Comment={{comment}}
 {{/if}}
 Exec={{exec}}{{exec_arg}}
-StartupWMClass={{exec}}
+StartupWMClass=io.github.antoinemairesse.promenade
 Icon={{icon}}
 Name={{name}}
 Terminal=false

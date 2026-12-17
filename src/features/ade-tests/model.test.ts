@@ -6,6 +6,8 @@ describe("isTestFile", () => {
     for (const path of [
       "/r/tests/test_auth.py",
       "/r/app/auth_test.py",
+      "/r/shop/orders/tests.py",
+      "/r/shop/orders/tests_views.py",
       "C:\\r\\tests\\conftest.py",
       "/r/src/test/java/shop/CartTest.java",
       "/r/src/test/kotlin/CartIT.kt",
@@ -13,7 +15,13 @@ describe("isTestFile", () => {
       "/r/src/cart.spec.jsx",
     ])
       expect(isTestFile(path), path).toBe(true);
-    for (const path of ["/r/shop/auth.py", "/r/src/Cart.java", "/r/src/cart.ts", "/r/testing.md"])
+    for (const path of [
+      "/r/shop/auth.py",
+      "/r/shop/contests.py",
+      "/r/src/Cart.java",
+      "/r/src/cart.ts",
+      "/r/testing.md",
+    ])
       expect(isTestFile(path), path).toBe(false);
   });
 
@@ -22,6 +30,23 @@ describe("isTestFile", () => {
     expect(isTestFile("/home/me/test/shop/app/models.py", "/home/me/test/shop")).toBe(false);
     expect(isTestFile("/home/me/test/shop/app/tests/test_models.py", "/home/me/test/shop/")).toBe(true);
     expect(isTestFile("C:\\me\\test\\shop\\app\\models.py", "C:\\me\\test\\shop")).toBe(false);
+  });
+});
+
+describe("Django tests", () => {
+  it("finds the test methods of an app's tests.py, with their docstrings", () => {
+    const text = [
+      "class OrderTests(TestCase):",
+      "    def setUp(self):",
+      "        self.order = Order.objects.create()",
+      "",
+      "    def test_creates_an_order(self):",
+      '        """An order starts without lines."""',
+      "        self.assertEqual(self.order.lines.count(), 0)",
+    ].join("\n");
+    expect(findTests("/r/shop/orders/tests.py", text).map((t) => t.summary)).toEqual([
+      "An order starts without lines.",
+    ]);
   });
 });
 

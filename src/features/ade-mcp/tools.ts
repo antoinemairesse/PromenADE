@@ -3,11 +3,20 @@
  * them): each takes the agent's arguments, paths already resolved to absolute ones, shows its
  * result and returns the text the agent reads back.
  */
-import { addAnnotation, annotationsOf, clearAnnotations } from "@/features/ade-review/annotations";
+import { BLOCK_LEVELS, addAnnotation, annotationsOf, clearAnnotations } from "@/features/ade-review/annotations";
 import { describeBlocks, unexplained } from "@/features/ade-review/blocks";
 import { openMergeRequestPage } from "@/features/ade-review/mergeRequest";
-import { samePath } from "@/features/ade-review/model";
-import { RISKS, addPlanPoint, setPlan, type PlanFile, type PlanPoint } from "@/features/ade-review/plan";
+import { pathKey, samePath } from "@/features/ade-review/model";
+import {
+  RISKS,
+  addPlanRisk,
+  groupFiles,
+  mergePlan,
+  setPlan,
+  usePlan,
+  type PlanFile,
+  type PlanPoint,
+} from "@/features/ade-review/plan";
 import { REVIEW_TOOL_WINDOW } from "@/features/ade-review";
 import { currentLineStats } from "@/features/ade-review/stats";
 import { startReview, useReview } from "@/features/ade-review/store";
@@ -39,46 +48,77 @@ function points(args: Args, name: string): PlanPoint[] {
 /** The review's path relative to its root, as the agent names files. */
 const relOf = (path: string) => useReview.getState().files.find((f) => samePath(f.path, path))?.rel ?? path;
 
-/** The blocks of changes still unexplained, by file (absolute path), in the review's files. */
+/** The review's files, in the plan's order (code, trivial changes, tests), by path key. */
+function reviewOrder(): Map<string, number> {
+  const groups = groupFiles(useReview.getState().files, usePlan.getState().plan);
+  const order = new Map<string, number>();
+  [...groups.code, ...groups.trivial, ...groups.tests].forEach((p, i) => order.set(pathKey(p.file.path), i));
+  return order;
+}
+
+/** The blocks of changes still unexplained, by file (absolute path), in the review's order. */
 async function blocksLeft(): Promise<Array<[string, string]>> {
   const stats = await currentLineStats();
-  const notes = (path: string) => annotationsOf(path);
+  const order = reviewOrder();
+  const at = (path: string) => order.get(pathKey(path)) ?? Number.MAX_SAFE_INTEGER;
   return Object.entries(stats)
-    .map(([path, s]) => [path, describeBlocks(unexplained(s.blocks, notes(path)))] as [string, string])
-    .filter(([, left]) => left !== "");
+    .map(([path, s]) => [path, describeBlocks(unexplained(s.blocks, annotationsOf(path)))] as [string, string])
+    .filter(([, left]) => left !== "")
+    .sort((a, b) => at(a[0]) - at(b[0]));
+}
+
+/** A mark out of 10, when given. */
+function optScore(entry: Args): number | undefined {
+  if (entry.score == null) return undefined;
+  const score = int(entry, "score");
+  if (score > 10) throw new Error("`score` must be an integer from 1 to 10");
+  return score;
+}
+
+/** A plan entry: on an update, a file already in the plan may give only what changes. */
+function planFile(entry: Args, update: boolean): Partial<PlanFile> & { path: string } {
+  const path = str(entry, "path");
+  const known = update && usePlan.getState().plan?.files.some((f) => samePath(f.path, path));
+  const optional = <T>(name: string, read: () => T): T | undefined =>
+    known && entry[name] == null ? undefined : read();
+  return {
+    path,
+    risk: optional("risk", () => oneOf(entry, "risk", RISKS)),
+    summary: optional("summary", () => str(entry, "summary")),
+    focus: optional("focus", () => optStr(entry, "focus")),
+    test: optional("test", () => entry.test === true),
+    score: optScore(entry),
+  };
 }
 
 async function showReviewPlan(args: Args): Promise<string> {
-  const files: PlanFile[] = list(args, "files").map((raw, i) => {
-    const entry = asArgs(raw);
+  const update = args.update === true && usePlan.getState().plan !== null;
+  const raw = update ? optList(args, "files") : list(args, "files");
+  const files = raw.map((r, i) => {
     try {
-      return {
-        path: str(entry, "path"),
-        risk: oneOf(entry, "risk", RISKS),
-        summary: str(entry, "summary"),
-        focus: optStr(entry, "focus"),
-        test: entry.test === true,
-      };
+      return planFile(asArgs(r), update);
     } catch (e) {
       throw new Error(`files[${i}]: ${e instanceof Error ? e.message : String(e)}`, { cause: e });
     }
   });
-  setPlan({
-    summary: optStr(args, "summary"),
-    overview: optStr(args, "overview"),
-    risks: points(args, "risks"),
-    questions: points(args, "questions"),
+  const given = (name: string) => args[name] !== undefined;
+  // A new plan replaces the previous one; an update changes only what it gives.
+  const plan = mergePlan(update ? usePlan.getState().plan : null, {
+    summary: !update || given("summary") ? optStr(args, "summary") : undefined,
+    overview: !update || given("overview") ? optStr(args, "overview") : undefined,
+    risks: !update || given("risks") ? points(args, "risks") : undefined,
     files,
   });
+  setPlan(plan);
   reveal(REVIEW_TOOL_WINDOW);
   if (!useReview.getState().active) await startReview();
   void openMergeRequestPage(false);
-  const counts = RISKS.map((r) => [r, files.filter((f) => f.risk === r).length] as const).filter(([, n]) => n);
+  const counts = RISKS.map((r) => [r, plan.files.filter((f) => f.risk === r).length] as const).filter(([, n]) => n);
   const left = await blocksLeft();
   return [
-    `Review plan shown on the merge request page and in the Review window: ${counts.map(([r, n]) => `${n} ${r}`).join(", ")}.`,
+    `Review plan ${update ? "updated" : "shown"} on the merge request page and in the Review window: ${counts.map(([r, n]) => `${n} ${r}`).join(", ")}.`,
     left.length
-      ? `Now explain every block of changes, without exception, with annotate_code_batch: the notes of one or several files per call (up to ${MAX_BATCH_NOTES}), not one call per block:\n${left
+      ? `Now explain every block of changes, without exception, file by file in this order: read the file's changes, then send its notes with annotate_code_batch before moving on to the next file (small files may share a call, up to ${MAX_BATCH_NOTES} notes):\n${left
           .map(([path, blocks]) => `- ${relOf(path)}: lines ${blocks}`)
           .join("\n")}`
       : "Every block of changes is already explained.",
@@ -104,13 +144,15 @@ async function annotateCode(args: Args): Promise<string> {
   const endLine = optInt(args, "endLine") ?? line;
   if (endLine < line) throw new Error("`endLine` must not be before `line`");
   const text = str(args, "text");
-  // Risks and questions belong on the merge request page, not between the lines of code.
+  const level = optLevel(args);
+  // A risk belongs on the merge request page, not between the lines of code. Questions are gone
+  // from the review: an older agent's question is a note like the others.
   const kind = oneOf(args, "kind", ["note", "risk", "question"] as const, "note");
-  if (kind !== "note") {
-    addPlanPoint(kind, { text, path, line });
-    return `The ${kind} is shown on the merge request page (not in the code).`;
+  if (kind === "risk") {
+    addPlanRisk({ text, path, line });
+    return "The risk is shown on the merge request page (not in the code).";
   }
-  const note = addAnnotation({ path, line, endLine, text, kind: "note" });
+  const note = addAnnotation({ path, line, endLine, text, kind: "note", ...(level ? { level } : {}) });
   // Once over every file: an agent annotates block by block, in reviews of hundreds of files.
   const all = await blocksLeft();
   const left = all.filter(([p]) => samePath(p, path));
@@ -127,6 +169,9 @@ async function annotateCode(args: Args): Promise<string> {
     .join(" ");
 }
 
+/** A block's risk, when given. */
+const optLevel = (args: Args) => (args.level == null ? null : oneOf(args, "level", BLOCK_LEVELS));
+
 /** Notes past this in one call are refused: the agent sends the rest in another call. */
 export const MAX_BATCH_NOTES = 200;
 
@@ -142,7 +187,8 @@ async function annotateCodeBatch(args: Args): Promise<string> {
       const line = int(n, "line");
       const endLine = optInt(n, "endLine") ?? line;
       if (endLine < line) throw new Error("`endLine` must not be before `line`");
-      return { path: str(n, "filePath"), line, endLine, text: str(n, "text") };
+      const level = optLevel(n);
+      return { path: str(n, "filePath"), line, endLine, text: str(n, "text"), ...(level ? { level } : {}) };
     } catch (e) {
       throw new Error(`notes[${i}]: ${e instanceof Error ? e.message : String(e)}`, { cause: e });
     }
@@ -157,7 +203,8 @@ async function annotateCodeBatch(args: Args): Promise<string> {
     here.length
       ? `Still unexplained in these files: ${here.map(([p, b]) => `${relOf(p)} (lines ${b})`).join("; ")}.`
       : "Every block of these files is explained.",
-    elsewhere.length ? `Other files left: ${othersLeft(elsewhere)}.` : "",
+    elsewhere.length ? `Next file: ${relOf(elsewhere[0]![0])}. Other files left: ${othersLeft(elsewhere)}.` : "",
+    !left.length ? "Every block of the review is explained: call show_review_plan with `update: true` to finish." : "",
   ]
     .filter(Boolean)
     .join(" ");

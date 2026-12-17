@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ReviewFile } from "./model";
-import { groupFiles, isTestPath, type PlanFile, type ReviewPlan } from "./plan";
+import { groupFiles, isTestPath, mergePlan, scoreLevel, type PlanFile, type ReviewPlan } from "./plan";
 
 const file = (rel: string): ReviewFile => ({ path: `C:/r/${rel}`, rel, kind: "modified", oldRel: null });
 const entry = (rel: string, risk: PlanFile["risk"], test = false): PlanFile => ({
@@ -10,7 +10,7 @@ const entry = (rel: string, risk: PlanFile["risk"], test = false): PlanFile => (
   focus: null,
   test,
 });
-const plan = (files: PlanFile[]): ReviewPlan => ({ summary: null, overview: null, risks: [], questions: [], files });
+const plan = (files: PlanFile[]): ReviewPlan => ({ summary: null, overview: null, risks: [], files });
 const names = (list: { file: ReviewFile; step: number | null }[]) =>
   list.map((p) => (p.step ? `${p.step}:${p.file.rel}` : p.file.rel));
 
@@ -57,5 +57,44 @@ describe("isTestPath", () => {
       expect(isTestPath(p), p).toBe(true);
     for (const p of ["shop/auth.py", "src/testing.ts", "contest.py", "src/Tester.java"])
       expect(isTestPath(p), p).toBe(false);
+  });
+});
+
+describe("mergePlan", () => {
+  it("changes only what an update gives, the files merged by path in the new order", () => {
+    const before: ReviewPlan = {
+      summary: "First take",
+      overview: null,
+      risks: [{ text: "Slow", path: null, line: null }],
+      files: [entry("a.py", "high"), entry("b.py", "low"), entry("c.py", "trivial")],
+    };
+    const after = mergePlan(before, {
+      overview: "## How",
+      files: [
+        { path: "C:/R/b.py", score: 8 },
+        { path: "c:/r/a.py", score: 3, focus: "the retries" },
+      ],
+    });
+    expect(after.summary).toBe("First take");
+    expect(after.overview).toBe("## How");
+    expect(after.risks).toEqual(before.risks);
+    expect(after.files.map((f) => [f.path, f.risk, f.score, f.focus])).toEqual([
+      ["c:/r/b.py", "low", 8, null],
+      ["c:/r/a.py", "high", 3, "the retries"],
+      ["c:/r/c.py", "trivial", undefined, null],
+    ]);
+  });
+
+  it("needs a risk and a summary for a file new to the plan", () => {
+    expect(() => mergePlan(null, { files: [{ path: "/r/new.py", score: 5 }] })).toThrow("needs a risk and a summary");
+    expect(mergePlan(null, { files: [{ path: "/r/new.py", risk: "low", summary: "x" }] }).files).toEqual([
+      { path: "/r/new.py", risk: "low", summary: "x", focus: null, test: false },
+    ]);
+  });
+});
+
+describe("scoreLevel", () => {
+  it("reads a mark out of 10 as poor, fair or good", () => {
+    expect([1, 4, 5, 7, 8, 10].map(scoreLevel)).toEqual(["low", "low", "mid", "mid", "high", "high"]);
   });
 });

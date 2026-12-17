@@ -33,26 +33,64 @@
   padding: var(--space-1) 6px;
   list-style: none;
 }
+/* The AI review: the whole block opens the merge request page; Clear sits over its corner. */
 .plan {
+  position: relative;
   margin: var(--space-2) var(--space-2) 0;
-  padding: var(--space-1-5) var(--space-2);
+}
+.planOpen {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--space-1);
+  width: 100%;
+  padding: var(--space-1-5) calc(var(--space-2) + 22px) var(--space-1-5) var(--space-2);
+  border: 0;
   border-left: 3px solid var(--accent);
   border-radius: 0 var(--radius-control) var(--radius-control) 0;
   background: color-mix(in srgb, var(--accent) 9%, transparent);
+  color: var(--fg);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease);
+}
+.planOpen:hover {
+  background: color-mix(in srgb, var(--accent) 15%, transparent);
+}
+.planOpen:hover .planLink {
+  text-decoration: underline;
+}
+.planClear {
+  position: absolute;
+  top: 3px;
+  right: 3px;
 }
 .planHead {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  gap: var(--space-1-5);
+  color: var(--accent);
 }
 .planTitle {
-  color: var(--accent);
   font-weight: 600;
 }
 .planSummary {
-  margin: var(--space-1) 0 0;
   color: var(--fg);
   white-space: pre-wrap;
+}
+.planMeta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1-5);
+  font-size: var(--fs-small);
+}
+.planLink {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-0-5);
+  color: var(--accent);
 }
 .fold {
   display: flex;
@@ -70,25 +108,39 @@
 .fold:hover {
   color: var(--fg);
 }
+/* In a narrow window the counts and the badges go to a second line, at its end, rather than under
+   the checkbox; the name and its folder shorten first. */
 .line {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-1-5);
+  gap: var(--space-0-5) var(--space-1-5);
   min-width: 0;
   width: 100%;
 }
-.fileSummary,
+.ident {
+  display: flex;
+  flex: 1 1 110px;
+  align-items: center;
+  gap: var(--space-1-5);
+  min-width: 0;
+}
+.meta {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-1-5);
+  margin-inline-start: auto;
+}
 .focus {
   display: block;
   width: 100%;
   padding-inline-start: 22px;
-  color: var(--fg-secondary);
+  color: var(--fg-muted);
   font-size: var(--fs-small);
   white-space: normal;
 }
-.focus {
-  color: var(--fg-muted);
-}
+
 /* Blocks of changes explained: amber until every one is, then green. */
 .notes {
   flex: none;
@@ -128,24 +180,6 @@
   font-size: var(--fs-small);
   font-weight: 600;
 }
-.openPage {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-1-5);
-  margin-top: var(--space-1-5);
-  padding: 3px 8px;
-  border: 0;
-  border-radius: var(--radius-control);
-  background: color-mix(in srgb, var(--accent) 16%, transparent);
-  color: var(--fg);
-  font: inherit;
-  font-size: var(--fs-small);
-  cursor: pointer;
-}
-.openPage:hover {
-  background: color-mix(in srgb, var(--accent) 26%, transparent);
-}
 .pageCount {
   padding: 0 6px;
   border-radius: 6px;
@@ -155,13 +189,8 @@
   background: color-mix(in srgb, var(--warning) 20%, transparent);
   color: var(--warning);
 }
-.pageCount[data-kind="question"] {
-  background: color-mix(in srgb, var(--accent) 22%, transparent);
-  color: var(--accent);
-}
 .risk {
   flex: none;
-  margin-inline-start: auto;
   padding: 0 6px;
   border-radius: 8px;
   font-size: var(--fs-small);
@@ -175,6 +204,32 @@
   color: var(--warning);
 }
 .risk[data-risk="low"] {
+  background: color-mix(in srgb, var(--vcs-added) 15%, transparent);
+  color: var(--vcs-added);
+}
+/* The reviewer's mark out of 10: red when poor, amber when fair, green when good. */
+.score {
+  flex: none;
+  padding: 0 5px;
+  border-radius: 8px;
+  font-size: var(--fs-small);
+  font-variant-numeric: tabular-nums;
+}
+.badges {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-1);
+}
+.score[data-level="low"] {
+  background: color-mix(in srgb, var(--danger) 18%, transparent);
+  color: var(--danger);
+}
+.score[data-level="mid"] {
+  background: color-mix(in srgb, var(--warning) 18%, transparent);
+  color: var(--warning);
+}
+.score[data-level="high"] {
   background: color-mix(in srgb, var(--vcs-added) 15%, transparent);
   color: var(--vcs-added);
 }
@@ -230,10 +285,15 @@
   opacity: 0.7;
 }
 .name {
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .dir {
-  min-width: 0;
+  flex: 1 1 0;
+  min-width: 24px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -262,6 +322,10 @@
 .language:hover {
   background: var(--bg-toolbar-hover);
   color: var(--fg);
+}
+.askGroup {
+  display: inline-flex;
+  align-items: center;
 }
 .askAi {
   white-space: nowrap;
@@ -408,4 +472,66 @@
 .skippedName:disabled {
   cursor: default;
   text-decoration: line-through;
+}
+
+/* While the review loads: rows standing in for the files, a light sweeping across them. */
+.skeleton {
+  margin: 0;
+  padding: var(--space-1-5) var(--space-3);
+  list-style: none;
+}
+.skeletonRow {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  height: var(--h-row);
+  animation: rowIn 320ms var(--ease) both;
+}
+.skeletonIcon,
+.skeletonBar {
+  flex: none;
+  height: 10px;
+  border-radius: 5px;
+  background:
+    linear-gradient(90deg, transparent 0%, color-mix(in srgb, var(--fg) 9%, transparent) 50%, transparent 100%) 0 0 /
+      200% 100% no-repeat,
+    color-mix(in srgb, var(--fg) 7%, transparent);
+  animation: shimmer 1.4s linear infinite;
+}
+.skeletonIcon {
+  width: 14px;
+  height: 14px;
+  border-radius: 3px;
+}
+@keyframes shimmer {
+  from {
+    background-position:
+      150% 0,
+      0 0;
+  }
+  to {
+    background-position:
+      -50% 0,
+      0 0;
+  }
+}
+@keyframes rowIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+:global(:root[data-reduce-motion]) .skeletonIcon,
+:global(:root[data-reduce-motion]) .skeletonBar,
+:global(:root[data-reduce-motion]) .skeletonRow {
+  animation: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .skeletonIcon,
+  .skeletonBar,
+  .skeletonRow {
+    animation: none;
+  }
 }

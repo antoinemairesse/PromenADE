@@ -106,24 +106,29 @@ div[class*="_session_"] [class*="_processBody_"] {
   border-left-color: var(--border);
 }
 
-/* ---- The reply box: one line, "+" on the left and send on the right, the pickers under it.
-   The composer becomes a grid; its bar and actions dissolve into it (display: contents), and
-   the box is drawn behind the first rows only, so the pickers sit under it. */
-:is(div[class*="_session_"], div[class*="_home_"]) [class*="_composer_"] {
+/* ---- The reply box: one line, "+" on the left and the meter and send on the right, the pickers
+   under it. Upstream's composer (Composer.tsx) is a column: context, the text (`fieldWrap`), then a
+   bar of "+" (`leading`), the pickers (`toolbar`) and `actions`. Here it becomes a grid: the bar
+   dissolves into it (display: contents), its three parts take their own cells, and the box is
+   drawn behind the first rows only, so the pickers sit under it. */
+:is(div[class*="_session_"], div[class*="_home_"]) [data-agent-composer] {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  grid-template-columns: auto minmax(0, 1fr) auto;
   grid-template-areas:
-    "ctx ctx ctx ctx"
-    "add field . ."
-    "tools tools tools tools";
+    "ctx ctx ctx"
+    "lead field actions"
+    "tools tools tools";
   align-items: center;
   isolation: isolate;
-  padding-inline: 6px;
   border-radius: 0;
   background: none;
   box-shadow: none;
 }
-:is(div[class*="_session_"], div[class*="_home_"]) [class*="_composer_"]::before {
+:is(div[class*="_session_"], div[class*="_home_"]) [data-agent-composer]:is(:hover, :focus-within) {
+  background: none;
+  box-shadow: none;
+}
+:is(div[class*="_session_"], div[class*="_home_"]) [data-agent-composer]::before {
   content: "";
   position: absolute;
   inset: 0 0 var(--claude-under) 0;
@@ -132,46 +137,83 @@ div[class*="_session_"] [class*="_processBody_"] {
   background: var(--claude-input);
   box-shadow: inset 0 0 0 1px var(--claude-line);
   pointer-events: none;
-  transition: box-shadow var(--dur-fast, 0.12s) ease;
+  transition:
+    background var(--dur-fast, 0.12s) ease,
+    box-shadow var(--dur-fast, 0.12s) ease;
 }
-:is(div[class*="_session_"], div[class*="_home_"]) [class*="_composer_"]:focus-within::before {
+:is(div[class*="_session_"], div[class*="_home_"]) [data-agent-composer]:hover:not(:focus-within)::before {
+  box-shadow: inset 0 0 0 1px var(--border-strong, var(--claude-line));
+}
+:is(div[class*="_session_"], div[class*="_home_"]) [data-agent-composer]:focus-within::before {
   background: var(--bg-field, var(--claude-input));
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--fg) 25%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--fg) 28%, transparent);
 }
-:is(div[class*="_session_"], div[class*="_home_"]) [class*="_composer_"] > [class*="_context_"] {
+/* A file dragged over it: upstream's ring, on the box. */
+:is(div[class*="_session_"], div[class*="_home_"]) [data-agent-composer][class*="_fileOver_"]::before {
+  box-shadow:
+    inset 0 0 0 1px var(--focus-ring),
+    0 0 0 1px var(--focus-ring);
+}
+:is(div[class*="_session_"], div[class*="_home_"]) [data-agent-composer] > [class*="_context_"] {
   grid-area: ctx;
-  padding-top: 6px;
+  padding: 10px 12px 2px;
 }
-:is(div[class*="_session_"], div[class*="_home_"]) [class*="_composer_"] > [class*="_field_"] {
+:is(div[class*="_session_"], div[class*="_home_"]) [data-agent-composer] > [class*="_dropOverlay_"] {
+  inset: 0 0 var(--claude-under) 0;
+  border-radius: 16px;
+}
+:is(div[class*="_session_"], div[class*="_home_"]) [data-agent-composer] > [class*="_fieldWrap_"] {
   grid-area: field;
   align-self: stretch;
+}
+:is(div[class*="_session_"], div[class*="_home_"]) [data-agent-composer] > [class*="_fieldWrap_"] > [class*="_field_"] {
   padding-top: 0;
   --composer-min-height: 46px;
 }
 :is(div[class*="_session_"], div[class*="_home_"])
-  [class*="_composer_"]
-  > [class*="_field_"]
+  [data-agent-composer]
+  > [class*="_fieldWrap_"]
   :is(.cm-editor, .cm-scroller) {
   font-size: var(--claude-text);
 }
-:is(div[class*="_session_"], div[class*="_home_"]) [class*="_composer_"] > [class*="_field_"] .cm-content {
+:is(div[class*="_session_"], div[class*="_home_"]) [data-agent-composer] > [class*="_fieldWrap_"] .cm-content {
+  min-height: var(--composer-min-height);
   padding: 12px 6px 11px;
 }
-:is(div[class*="_session_"], div[class*="_home_"]) [class*="_composer_"] > [class*="_bar_"],
-:is(div[class*="_session_"], div[class*="_home_"]) [class*="_composer_"] [class*="_actions_"] {
+/* An expanded editor: the text takes the whole width, "+" and send stay on its first line. */
+:is(div[class*="_session_"], div[class*="_home_"])
+  [data-agent-composer]
+  > [class*="_fieldWrap_"]
+  > [class*="_expandButton_"] {
+  top: 10px;
+  right: 2px;
+}
+:is(div[class*="_session_"], div[class*="_home_"]) [data-agent-composer] > [class*="_bar_"] {
   display: contents;
 }
-:is(div[class*="_session_"], div[class*="_home_"]) [class*="_composer_"] [class*="_actions_"] > * {
-  grid-row: 2;
-  align-self: center;
-  margin-right: 4px;
+:is(div[class*="_session_"], div[class*="_home_"]) [data-agent-composer] > [class*="_bar_"] > [class*="_leading_"] {
+  grid-area: lead;
+  align-self: end;
+  height: 46px;
+  padding-left: 8px;
 }
-:is(div[class*="_session_"], div[class*="_home_"]) [class*="_composer_"] [class*="_composerButton_"] {
-  grid-area: add;
-  margin: 0 0 0 4px;
+:is(div[class*="_session_"], div[class*="_home_"])
+  [data-agent-composer]
+  > [class*="_bar_"]
+  > [class*="_leading_"]
+  > [class*="_leadingDivider_"] {
+  display: none;
+}
+:is(div[class*="_session_"], div[class*="_home_"]) [data-agent-composer] > [class*="_bar_"] > [class*="_actions_"] {
+  grid-area: actions;
+  align-self: end;
+  height: 46px;
+  padding-right: 10px;
+}
+:is(div[class*="_session_"], div[class*="_home_"]) [data-agent-composer] [class*="_composerButton_"] {
   color: var(--fg-secondary);
 }
-:is(div[class*="_session_"], div[class*="_home_"]) [class*="_composer_"] [data-composer-toolbar] {
+:is(div[class*="_session_"], div[class*="_home_"]) [data-agent-composer] [data-composer-toolbar] {
   grid-area: tools;
   justify-content: flex-end;
   height: var(--claude-under);
@@ -197,17 +239,20 @@ div[class*="_session_"] [class*="_processBody_"] {
 :is(div[class*="_session_"], div[class*="_home_"]) [data-composer-toolbar] [class*="_trigger_"] > svg {
   display: none;
 }
-:is(div[class*="_session_"], div[class*="_home_"]) [class*="_composer_"] [class*="_submit_"]:not([class*="_stop_"]) {
+/* Send: Claude's round orange button; Queue and Stop keep upstream's frameless icons. */
+:is(div[class*="_session_"], div[class*="_home_"]) [data-agent-composer] [class*="_submit_"][class*="_primary_"] {
   border-radius: 50%;
   background: var(--claude);
   color: #fff;
 }
 :is(div[class*="_session_"], div[class*="_home_"])
-  [class*="_composer_"]
-  [class*="_submit_"]:not([class*="_stop_"]):hover {
+  [data-agent-composer]
+  [class*="_submit_"][class*="_primary_"]:not(:disabled):hover {
   background: color-mix(in srgb, var(--claude) 88%, white);
 }
-:is(div[class*="_session_"], div[class*="_home_"]) [class*="_composer_"] [class*="_submit_"]:disabled {
+:is(div[class*="_session_"], div[class*="_home_"])
+  [data-agent-composer]
+  [class*="_submit_"][class*="_primary_"]:disabled {
   opacity: 0.35;
 }
 /* The session's status line (agent, folder, branch, changes, context, terminal) stays upstream's:

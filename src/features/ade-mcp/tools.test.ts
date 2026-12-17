@@ -44,7 +44,6 @@ describe("show_review_plan", () => {
       summary: "Adds login",
       overview: null,
       risks: [],
-      questions: [],
       files: [
         { path: "/r/a.ts", risk: "high", summary: "auth", focus: "token expiry", test: false },
         { path: "/r/b.ts", risk: "trivial", summary: "rename", focus: null, test: false },
@@ -55,11 +54,10 @@ describe("show_review_plan", () => {
     expect(mocks.startReview).toHaveBeenCalled();
   });
 
-  it("keeps the overview, the risks and questions with their places, and the tests", async () => {
+  it("keeps the overview, the risks with their places, and the tests", async () => {
     await runTool("show_review_plan", {
       overview: "## How\n```mermaid\ngraph LR; a-->b\n```",
       risks: [{ text: "Shared state", filePath: "/r/a.ts", line: 4 }, { text: "Slow" }],
-      questions: [{ text: "Why?" }],
       files: [
         { path: "/r/a.ts", risk: "high", summary: "auth" },
         { path: "/r/a.test.ts", risk: "low", summary: "tests", test: true },
@@ -71,11 +69,46 @@ describe("show_review_plan", () => {
       { text: "Shared state", path: "/r/a.ts", line: 4 },
       { text: "Slow", path: null, line: null },
     ]);
-    expect(plan.questions).toEqual([{ text: "Why?", path: null, line: null }]);
     expect(plan.files[1]!.test).toBe(true);
     await expect(
       runTool("show_review_plan", { risks: [{}], files: [{ path: "/r/a.ts", risk: "low", summary: "x" }] }),
     ).rejects.toThrow("risks[0]: `text`");
+  });
+
+  it("completes the plan on an update, the files merged by path, and takes a mark out of 10", async () => {
+    await runTool("show_review_plan", {
+      summary: "First take",
+      files: [
+        { path: "/r/a.ts", risk: "high", summary: "auth" },
+        { path: "/r/b.ts", risk: "low", summary: "ui" },
+      ],
+    });
+    const answer = await runTool("show_review_plan", {
+      update: true,
+      overview: "## How",
+      risks: [{ text: "Token reuse", filePath: "/r/a.ts", line: 9 }],
+      files: [
+        { path: "/r/a.ts", score: 4 },
+        { path: "/r/b.ts", score: 9, risk: "trivial" },
+      ],
+    });
+    expect(answer.split("\n")[0]).toBe(
+      "Review plan updated on the merge request page and in the Review window: 1 high, 1 trivial.",
+    );
+    const plan = usePlan.getState().plan!;
+    expect(plan.summary).toBe("First take");
+    expect(plan.overview).toBe("## How");
+    expect(plan.risks).toEqual([{ text: "Token reuse", path: "/r/a.ts", line: 9 }]);
+    expect(plan.files.map((f) => [f.path, f.risk, f.summary, f.score])).toEqual([
+      ["/r/a.ts", "high", "auth", 4],
+      ["/r/b.ts", "trivial", "ui", 9],
+    ]);
+    // Without a plan to update, an update is a new plan: its files are needed.
+    clearPlan();
+    await expect(runTool("show_review_plan", { update: true, summary: "x" })).rejects.toThrow("`files`");
+    await expect(
+      runTool("show_review_plan", { files: [{ path: "/r/a.ts", risk: "low", summary: "x", score: 11 }] }),
+    ).rejects.toThrow("files[0]: `score` must be an integer from 1 to 10");
   });
 
   it("says which entry is wrong", async () => {
@@ -102,14 +135,29 @@ describe("annotations", () => {
     expect(await runTool("clear_annotations", {})).toBe("Removed 1 note.");
   });
 
-  it("moves risks and questions to the merge request page, out of the code", async () => {
+  it("moves risks to the merge request page, and makes an older agent's question a note", async () => {
     expect(await runTool("annotate_code", { filePath: "/r/a.ts", line: 5, text: "may break", kind: "risk" })).toBe(
       "The risk is shown on the merge request page (not in the code).",
     );
     await runTool("annotate_code", { filePath: "/r/b.ts", line: 1, text: "sure?", kind: "question" });
-    expect(useAnnotations.getState().items).toEqual([]);
+    expect(useAnnotations.getState().items.map((a) => [a.path, a.kind, a.text])).toEqual([
+      ["/r/b.ts", "note", "sure?"],
+    ]);
     expect(usePlan.getState().plan?.risks).toEqual([{ text: "may break", path: "/r/a.ts", line: 5 }]);
-    expect(usePlan.getState().plan?.questions).toEqual([{ text: "sure?", path: "/r/b.ts", line: 1 }]);
+  });
+
+  it("keeps each block's risk level, and refuses an unknown one", async () => {
+    await runTool("annotate_code", { filePath: "/r/a.ts", line: 2, text: "why", level: "high" });
+    await runTool("annotate_code_batch", {
+      notes: [
+        { filePath: "/r/a.ts", line: 5, text: "how", level: "low" },
+        { filePath: "/r/b.ts", line: 1, text: "what" },
+      ],
+    });
+    expect(useAnnotations.getState().items.map((a) => a.level)).toEqual(["high", "low", undefined]);
+    await expect(
+      runTool("annotate_code_batch", { notes: [{ filePath: "/r/a.ts", line: 1, text: "x", level: "huge" }] }),
+    ).rejects.toThrow("notes[0]: `level` must be one of low, medium, high");
   });
 
   it("answers with the blocks of changes still unexplained", async () => {
@@ -137,11 +185,14 @@ describe("annotations", () => {
       },
     });
     const plan = await runTool("show_review_plan", { files: [{ path: "/r/a.ts", risk: "high", summary: "x" }] });
-    expect(plan).toContain("- a.ts: lines 3-4, 10-12");
-    expect(plan).toContain("- b.ts: lines 1");
+    expect(plan).toContain("file by file in this order");
+    // The plan's file first, then the others.
+    expect(plan).toContain("- a.ts: lines 3-4, 10-12\n- b.ts: lines 1");
     const first = await runTool("annotate_code", { filePath: "/r/a.ts", line: 3, endLine: 4, text: "why" });
     expect(first).toContain("Still unexplained in this file: lines 10-12.");
     expect(first).toContain("Other files left: b.ts (lines 1).");
+    const batch = await runTool("annotate_code_batch", { notes: [{ filePath: "/r/b.ts", line: 1, text: "what" }] });
+    expect(batch).toContain("Next file: a.ts.");
     const second = await runTool("annotate_code", { filePath: "/r/a.ts", line: 11, text: "how" });
     expect(second).toContain("Every block of this file is explained.");
     useReview.setState({ status: "idle", base: null, root: null, files: [] });

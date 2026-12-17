@@ -2,8 +2,9 @@
  * The Review tool window: the files that changed against the target branch, as the Changes
  * tab of a GitLab merge request lists them. Choosing one opens it in the editor, where its
  * changes are marked. Each file can be marked viewed, as in GitLab. Once an agent has sent its
- * review plan, the files come in the order it recommends with its summary and how many of their
- * blocks of changes it explained, the trivial ones folded away; tests always come apart, last.
+ * review plan, the files come in the order it recommends with their risk, their mark out of 10
+ * and how many of their blocks of changes it explained, the trivial ones folded away; tests
+ * always come apart, last. The AI review's block opens the merge request page.
  */
 import type { ChangeKind } from "@/bindings";
 import { useEffect, useState } from "react";
@@ -26,7 +27,7 @@ import { languageName, useReviewLanguage } from "./aiReview";
 import { useLineStats, type LineStats } from "./stats";
 import { unexplained } from "./blocks";
 import { openMergeRequestPage } from "./mergeRequest";
-import { clearPlan, groupFiles, usePlan, type PlanFile, type PlannedFile, type Risk } from "./plan";
+import { clearPlan, groupFiles, scoreLevel, usePlan, type PlanFile, type PlannedFile, type Risk } from "./plan";
 import styles from "./ReviewView.module.css";
 
 const KIND_COLOR: Record<ChangeKind, string> = {
@@ -43,8 +44,6 @@ const KIND_COLOR: Record<ChangeKind, string> = {
 const ROWS_STEP = 300;
 /** Past this many files, the review asks whether the target branch is the right one. */
 const MANY_FILES = 1000;
-
-const questionsLabel = (count: number) => (count === 1 ? tx("1 question") : tx`${count} questions`);
 
 export function openReviewFile(file: ReviewFile): void {
   if (file.kind === "deleted") return;
@@ -65,6 +64,36 @@ const RISK_LABEL: Record<Risk, () => string> = {
   low: () => tx("Low risk"),
   trivial: () => tx("Trivial"),
 };
+
+/** The reviewer's mark for a file's changes, coloured from red (poor) to green (good). */
+function ScoreBadge({ score }: { score: number }) {
+  return (
+    <span
+      className={styles.score}
+      data-level={scoreLevel(score)}
+      aria-label={tx`Quality ${score}/10`}
+      data-tooltip={tx("Quality of the change, as the AI reviewer marked it")}
+    >
+      {score}/10
+    </span>
+  );
+}
+
+/** Rows standing in for the files while the review loads, each as wide as a file name might be (%). */
+const SKELETON_WIDTHS = [62, 78, 48, 70, 56, 66];
+
+function SkeletonRows() {
+  return (
+    <ul className={styles.skeleton} aria-hidden="true">
+      {SKELETON_WIDTHS.map((width, i) => (
+        <li key={width} className={styles.skeletonRow} style={{ animationDelay: `${i * 90}ms` }}>
+          <span className={styles.skeletonIcon} />
+          <span className={styles.skeletonBar} style={{ width: `${width}%` }} />
+        </li>
+      ))}
+    </ul>
+  );
+}
 
 function FileRow({
   file,
@@ -102,45 +131,53 @@ function FileRow({
         data-tooltip={file.rel}
       >
         <span className={styles.line}>
-          {step !== null && <span className={styles.step}>{step}</span>}
-          <Icon name={fileIconName(name, file.path)} size={16} />
-          <span className={styles.name} style={{ color: KIND_COLOR[file.kind] }}>
-            {name}
+          <span className={styles.ident}>
+            {step !== null && <span className={styles.step}>{step}</span>}
+            <Icon name={fileIconName(name, file.path)} size={16} />
+            <span className={styles.name} style={{ color: KIND_COLOR[file.kind] }}>
+              {name}
+            </span>
+            {dir && <span className={styles.dir}>{dir}</span>}
           </span>
-          {dir && <span className={styles.dir}>{dir}</span>}
-          {comments > 0 && (
-            <span
-              className={styles.comments}
-              aria-label={comments === 1 ? tx("1 comment") : tx`${comments} comments`}
-              data-tooltip={comments === 1 ? tx("1 comment not sent") : tx`${comments} comments not sent`}
-            >
-              <Icon name="review-comment" size={12} />
-              {comments}
-            </span>
-          )}
-          {stats && (stats.added > 0 || stats.removed > 0) && (
-            <span className={styles.stats} aria-label={tx`${stats.added} lines added, ${stats.removed} removed`}>
-              {stats.added > 0 && <span className={styles.added}>+{stats.added}</span>}
-              {stats.removed > 0 && <span className={styles.removed}>−{stats.removed}</span>}
-            </span>
-          )}
-          {explained && explained[1] > 0 && (
-            <span
-              className={styles.notes}
-              data-done={explained[0] === explained[1] || undefined}
-              aria-label={tx`${explained[0]}/${explained[1]} explained`}
-              data-tooltip={tx("Blocks of changes explained between the lines")}
-            >
-              {explained[0]}/{explained[1]}
-            </span>
-          )}
-          {entry && entry.risk !== "trivial" && (
-            <span className={styles.risk} data-risk={entry.risk} data-tooltip={RISK_LABEL[entry.risk]()}>
-              {RISK_SHORT[entry.risk]()}
-            </span>
-          )}
+          <span className={styles.meta}>
+            {comments > 0 && (
+              <span
+                className={styles.comments}
+                aria-label={comments === 1 ? tx("1 comment") : tx`${comments} comments`}
+                data-tooltip={comments === 1 ? tx("1 comment not sent") : tx`${comments} comments not sent`}
+              >
+                <Icon name="review-comment" size={12} />
+                {comments}
+              </span>
+            )}
+            {stats && (stats.added > 0 || stats.removed > 0) && (
+              <span className={styles.stats} aria-label={tx`${stats.added} lines added, ${stats.removed} removed`}>
+                {stats.added > 0 && <span className={styles.added}>+{stats.added}</span>}
+                {stats.removed > 0 && <span className={styles.removed}>−{stats.removed}</span>}
+              </span>
+            )}
+            {explained && explained[1] > 0 && (
+              <span
+                className={styles.notes}
+                data-done={explained[0] === explained[1] || undefined}
+                aria-label={tx`${explained[0]}/${explained[1]} explained`}
+                data-tooltip={tx("Blocks of changes explained between the lines")}
+              >
+                {explained[0]}/{explained[1]}
+              </span>
+            )}
+            {entry && (entry.risk !== "trivial" || entry.score !== undefined) && (
+              <span className={styles.badges}>
+                {entry.risk !== "trivial" && (
+                  <span className={styles.risk} data-risk={entry.risk} data-tooltip={RISK_LABEL[entry.risk]()}>
+                    {RISK_SHORT[entry.risk]()}
+                  </span>
+                )}
+                {entry.score !== undefined && <ScoreBadge score={entry.score} />}
+              </span>
+            )}
+          </span>
         </span>
-        {entry && <span className={styles.fileSummary}>{entry.summary}</span>}
         {entry?.focus && <span className={styles.focus}>{tx`Check: ${entry.focus}`}</span>}
       </button>
       <Checkbox
@@ -161,6 +198,7 @@ export function ReviewView() {
   const current = useEditorRegistry((s) => s.active?.ctx.path ?? null);
   const plan = usePlan((s) => s.plan);
   const notes = useAnnotations((s) => s.items);
+  const allNotesOpen = useAnnotations((s) => s.all);
   const drafts = useDrafts((s) => s.drafts);
   const sending = useDrafts((s) => s.sending);
   const unsent = projectDrafts(drafts);
@@ -200,9 +238,28 @@ export function ReviewView() {
     />
   );
 
+  // Files whose every block of changes the AI review explained, out of those with changes.
+  const annotated = (() => {
+    if (!reviewing) return null;
+    let done = 0;
+    let total = 0;
+    for (const f of files) {
+      const blocks = lineStats[f.path]?.blocks;
+      if (!blocks?.length) continue;
+      total++;
+      if (!unexplained(blocks, annotationsOf(f.path, notes)).length) done++;
+    }
+    return { done, total, label: tx`${done}/${total} files annotated` };
+  })();
+
   if (!project?.isGit) return <EmptyState title={tx("No Git repository in this project")} />;
   // Opening the window is asking for the review: it starts on its own.
-  if (!active) return <Spinner size={16} />;
+  if (!active)
+    return (
+      <div className={styles.view} role="status" aria-label={tx("Loading the review")}>
+        <SkeletonRows />
+      </div>
+    );
 
   return (
     <div className={styles.view}>
@@ -225,6 +282,7 @@ export function ReviewView() {
         )}
         {(status === "loading" || reloading) && <Spinner size={14} />}
         <IconButton icon="toolwindow-agents" action="promenade.review.ai" />
+        <IconButton icon="expand-all" action="promenade.review.annotations.expandAll" pressed={allNotesOpen} />
         <IconButton icon="refresh" action="promenade.review.refresh" />
         <IconButton icon="branch" action="promenade.review.setTarget" />
         <IconButton icon="close" action="promenade.review.stop" />
@@ -252,19 +310,22 @@ export function ReviewView() {
             </div>
           )}
           {reviewing ? (
-            <JobProgress kind="review" label={tx("Reviewing the changes")} />
+            <JobProgress kind="review" label={tx("Reviewing the changes")} progress={annotated} />
           ) : (
             !plan &&
             status === "ready" && (
               <div className={styles.askRow}>
-                <button
-                  type="button"
-                  className={styles.askAi}
-                  onClick={() => void executeAction("promenade.review.ai")}
-                >
-                  <Icon name="toolwindow-agents" size={14} />
-                  {tx("Review with AI")}
-                </button>
+                <span className={styles.askGroup}>
+                  <button
+                    type="button"
+                    className={styles.askAi}
+                    onClick={() => void executeAction("promenade.review.ai")}
+                  >
+                    <Icon name="toolwindow-agents" size={14} />
+                    {tx("Review with AI")}
+                  </button>
+                  <IconButton icon="more-horizontal" action="promenade.review.aiWithOptions" size="small" />
+                </span>
                 <button
                   type="button"
                   className={styles.language}
@@ -278,25 +339,30 @@ export function ReviewView() {
           )}
           {plan && (
             <section className={styles.plan} aria-label={tx("AI review")}>
-              <div className={styles.planHead}>
-                <span className={styles.planTitle}>{tx("AI review")}</span>
-                <IconButton icon="close" title="Clear AI Review" onClick={clearPlan} />
-              </div>
-              {plan.summary && <p className={styles.planSummary}>{plan.summary}</p>}
-              <button type="button" className={styles.openPage} onClick={() => void openMergeRequestPage()}>
-                <Icon name="toolwindow-pull-requests" size={14} />
-                {tx("Merge request page")}
-                {plan.risks.length > 0 && (
-                  <span className={styles.pageCount} data-kind="risk">
-                    {plan.risks.length === 1 ? tx("1 risk") : tx`${plan.risks.length} risks`}
+              <button
+                type="button"
+                className={styles.planOpen}
+                onClick={() => void openMergeRequestPage()}
+                data-tooltip={tx("Open Merge Request Page")}
+              >
+                <span className={styles.planHead}>
+                  <Icon name="toolwindow-pull-requests" size={14} />
+                  <span className={styles.planTitle}>{tx("AI review")}</span>
+                </span>
+                {plan.summary && <span className={styles.planSummary}>{plan.summary}</span>}
+                <span className={styles.planMeta}>
+                  {plan.risks.length > 0 && (
+                    <span className={styles.pageCount} data-kind="risk">
+                      {plan.risks.length === 1 ? tx("1 risk") : tx`${plan.risks.length} risks`}
+                    </span>
+                  )}
+                  <span className={styles.planLink}>
+                    {tx("Merge request page")}
+                    <Icon name="chevron-right" size={12} />
                   </span>
-                )}
-                {plan.questions.length > 0 && (
-                  <span className={styles.pageCount} data-kind="question">
-                    {questionsLabel(plan.questions.length)}
-                  </span>
-                )}
+                </span>
               </button>
+              <IconButton icon="close" title="Clear AI Review" className={styles.planClear} onClick={clearPlan} />
             </section>
           )}
           {files.length > MANY_FILES && (
@@ -310,9 +376,13 @@ export function ReviewView() {
               </button>
             </div>
           )}
-          <ul className={styles.list} aria-label={tx("Changed files")}>
-            {groups.code.slice(0, shownRows).map(row)}
-          </ul>
+          {status === "loading" && !files.length ? (
+            <SkeletonRows />
+          ) : (
+            <ul className={styles.list} aria-label={tx("Changed files")}>
+              {groups.code.slice(0, shownRows).map(row)}
+            </ul>
+          )}
           {groups.code.length > shownRows && (
             <button type="button" className={styles.fold} onClick={() => setShownRows((n) => n + ROWS_STEP)}>
               <Icon name="chevron-down" size={14} />

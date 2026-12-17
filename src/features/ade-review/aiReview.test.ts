@@ -29,7 +29,17 @@ vi.mock("@/platform/ipc", async (original) => {
 import type { AgentProvider, AgentTask } from "@/bindings";
 import { useAgents } from "@/features/agents/store";
 import { useJobs } from "@/features/ade-agent/session";
-import { chooseReviewLanguage, reviewPrompt, reviewWithAi, setReviewLanguage, useReviewLanguage } from "./aiReview";
+import {
+  NOTE_STYLE_INFO,
+  chooseNoteStyle,
+  chooseReviewLanguage,
+  reviewPrompt,
+  reviewWithAi,
+  setNoteStyle,
+  setReviewLanguage,
+  useNoteStyle,
+  useReviewLanguage,
+} from "./aiReview";
 import type { ReviewFile } from "./model";
 import { resetReview, useReview } from "./store";
 
@@ -61,6 +71,7 @@ afterEach(() => {
   useJobs.setState({ jobs: {} });
   useAgents.setState({ providers: [] });
   setReviewLanguage("English");
+  setNoteStyle("structured");
 });
 
 describe("reviewPrompt", () => {
@@ -76,18 +87,49 @@ describe("reviewPrompt", () => {
       expect(prompt).toContain(`\`${tool}\``);
     expect(prompt).toContain("Do not change any file.");
     expect(prompt).toContain("in English.");
-    expect(reviewPrompt("main", [file("a.ts")], "French")).toContain(
+    expect(reviewPrompt("main", [file("a.ts")], { language: "French" })).toContain(
       "Write the summaries, the notes and your answer in French.",
     );
   });
 
+  it("asks for the plan first, then the notes file by file, then the plan completed", () => {
+    const prompt = reviewPrompt("origin/main", [file("a.ts")]);
+    const at = (text: string) => {
+      const i = prompt.indexOf(text);
+      expect(i, text).toBeGreaterThan(-1);
+      return i;
+    };
+    expect(at("`git diff --stat $(git merge-base HEAD origin/main)`")).toBeLessThan(
+      at("`show_review_plan` right away"),
+    );
+    expect(at("`show_review_plan` right away")).toBeLessThan(at("Then go file by file"));
+    expect(at("before moving on to the next file")).toBeLessThan(at("`update: true`"));
+    expect(prompt).toContain("`score`, an integer from 1 to 10");
+    expect(prompt).toContain("with its `level`");
+    expect(prompt).not.toMatch(/question/i);
+  });
+
+  it("writes the notes in the style chosen, and passes the user's context on", () => {
+    expect(reviewPrompt("main", [file("a.ts")])).toContain(NOTE_STYLE_INFO.structured.prompt);
+    const prompt = reviewPrompt("main", [file("a.ts")], {
+      style: "reviewer",
+      context: "Ticket ACME-42.\nFocus on the retries.",
+    });
+    expect(prompt).toContain(NOTE_STYLE_INFO.reviewer.prompt);
+    expect(prompt).not.toContain(NOTE_STYLE_INFO.structured.prompt);
+    expect(prompt).toContain("> Ticket ACME-42.\n> Focus on the retries.");
+    expect(reviewPrompt("main", [file("a.ts")], { context: "  " })).not.toContain("What I want you to know");
+  });
+
   it("leaves the files not to review out of the diff it asks the agent to read", () => {
-    const prompt = reviewPrompt("origin/main", [file("a.ts")], "English", { count: 3, patterns: ["yarn.lock"] });
+    const prompt = reviewPrompt("origin/main", [file("a.ts")], { skipped: { count: 3, patterns: ["yarn.lock"] } });
     expect(prompt).toContain("3 other changed files are not to review");
     expect(prompt).toContain(
-      "`git diff $(git merge-base HEAD origin/main) -- . ':(exclude,glob)**/yarn.lock' ':(exclude,glob)**/yarn.lock/**'`",
+      "`git diff --stat $(git merge-base HEAD origin/main) -- . ':(exclude,glob)**/yarn.lock' ':(exclude,glob)**/yarn.lock/**'`",
     );
-    expect(reviewPrompt("origin/main", [file("a.ts")])).toContain("`git diff $(git merge-base HEAD origin/main)` and");
+    expect(reviewPrompt("origin/main", [file("a.ts")])).toContain(
+      "`git diff --stat $(git merge-base HEAD origin/main)`,",
+    );
   });
 
   it("is written in the language the user chose, English by default", async () => {
@@ -97,6 +139,14 @@ describe("reviewPrompt", () => {
     await chooseReviewLanguage();
     expect(useReviewLanguage.getState().language).toBe("French");
     expect(localStorage.getItem("promenade.review.language")).toBe("French");
+  });
+
+  it("keeps the note style the user chose, What / Why / Watch by default", async () => {
+    expect(useNoteStyle.getState().style).toBe("structured");
+    mocks.choose.mockResolvedValue("Reviewer comment");
+    await chooseNoteStyle();
+    expect(useNoteStyle.getState().style).toBe("reviewer");
+    expect(localStorage.getItem("promenade.review.noteStyle")).toBe("reviewer");
   });
 });
 
@@ -132,6 +182,20 @@ describe("reviewWithAi", () => {
     mocks.pick.mockResolvedValue(null);
     expect(await reviewWithAi()).toBe(false);
     expect(mocks.agentPrompt).toHaveBeenCalledTimes(1);
+  });
+
+  it("asks the session the user chose, with the context the user gave", async () => {
+    useAgents.setState({
+      tasks: new Map([
+        ["mine", task("mine", "/repo", 1)],
+        ["other", task("other", "/elsewhere", 9)],
+      ]),
+    });
+    const other = useAgents.getState().tasks.get("other")!;
+    expect(await reviewWithAi({ session: other, context: "Focus on the auth" })).toBe(true);
+    expect(mocks.pick).not.toHaveBeenCalled();
+    expect(mocks.agentPrompt.mock.calls[0]![0]).toBe("other");
+    expect(mocks.agentPrompt.mock.calls[0]![1].text).toContain("> Focus on the auth");
   });
 
   it("starts a session when none is open", async () => {

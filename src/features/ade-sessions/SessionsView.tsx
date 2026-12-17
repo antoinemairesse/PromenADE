@@ -1,7 +1,8 @@
 /**
  * The Sessions window, as Claude desktop's sidebar: "New session" and "Search" on top, then the
- * sessions one line each, the one open in the editor filled, "⋯" for the session's menu. Sessions
- * can be put in folders (the Agents window's groups): by their menu's "Group" or by dragging them.
+ * sessions, the one open in the editor filled, "⋯" for the session's menu. Each session's card
+ * has its title, its model, what it has cost and how full its context is. Sessions can be put in
+ * folders (the Agents window's groups): by their menu's "Group" or by dragging them.
  */
 import { useEffect, useRef, useState, type DragEvent } from "react";
 import type { AgentTask } from "@/bindings";
@@ -11,6 +12,7 @@ import { groupMenu, taskMenu } from "@/features/agents/taskActions";
 import { executeAction } from "@/platform/actions";
 import { tx } from "@/platform/i18n";
 import { Icon, Menu, type MenuItem } from "@/ui";
+import { contextOf, dollars, modelName, sessionCost, shortTokens } from "./cost";
 import type { EditorInput } from "@/workbench/contributions";
 import { maybeEditorService } from "@/workbench/contributions";
 import {
@@ -68,6 +70,45 @@ const STATE_LABELS: Record<NonNullable<SessionState>, () => string> = {
   unread: () => tx("Unread"),
 };
 
+/** The card's second line and context bar: the model, the cost, how full the context window is. */
+function SessionFacts({ task, now }: { task: AgentTask; now: number }) {
+  const entries = useAgents((s) => s.entries.get(task.id));
+  const model = modelName(task);
+  const cost = sessionCost(task, entries);
+  const context = contextOf(task);
+  const when = ago(task.updatedMs ?? task.createdMs, now);
+  return (
+    <>
+      <span className={styles.facts}>
+        {model && <span className={styles.model}>{model}</span>}
+        {cost && (
+          <span
+            className={styles.cost}
+            data-tooltip={cost.estimated ? tx("Estimated at the model's API prices") : tx("Cost reported by the agent")}
+          >
+            {cost.estimated ? `≈ ${dollars(cost.amount)}` : dollars(cost.amount)}
+          </span>
+        )}
+        <span className={styles.when}>{when}</span>
+      </span>
+      {context && (
+        <span
+          className={styles.context}
+          data-tone={context.tone}
+          data-tooltip={tx`Context window: ${context.percent}% used`}
+        >
+          <span className={styles.contextBar}>
+            <span className={styles.contextFill} style={{ width: `${Math.max(context.percent, 2)}%` }} />
+          </span>
+          <span className={styles.contextText}>
+            {shortTokens(context.used)} / {shortTokens(context.size)}
+          </span>
+        </span>
+      )}
+    </>
+  );
+}
+
 function SessionRow({ task, open, unread, now }: { task: AgentTask; open: boolean; unread: boolean; now: number }) {
   const [menu, setMenu] = useState(false);
   const more = useRef<HTMLButtonElement>(null);
@@ -76,22 +117,25 @@ function SessionRow({ task, open, unread, now }: { task: AgentTask; open: boolea
     <li className={styles.item} data-menu={menu || undefined}>
       <button
         type="button"
-        className={styles.session}
+        className={styles.card}
         aria-current={open || undefined}
         draggable
         onDragStart={(e) => {
           e.dataTransfer.setData(DRAG_TYPE, task.id);
           e.dataTransfer.effectAllowed = "move";
         }}
-        data-tooltip={`${ago(task.updatedMs ?? task.createdMs, now)} · ${placeOf(task)}`}
+        data-tooltip={`${task.title} · ${placeOf(task)}`}
         onClick={() => openTask(task.id)}
         onContextMenu={(e) => {
           e.preventDefault();
           setMenu(true);
         }}
       >
-        <span className={styles.title}>{task.title}</span>
-        {state && <span className={styles.dot} data-state={state} aria-label={STATE_LABELS[state]()} />}
+        <span className={styles.cardHead}>
+          <span className={styles.cardTitle}>{task.title}</span>
+          {state && <span className={styles.dot} data-state={state} aria-label={STATE_LABELS[state]()} />}
+        </span>
+        <SessionFacts task={task} now={now} />
       </button>
       <button
         ref={more}

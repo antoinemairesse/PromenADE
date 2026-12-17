@@ -98,13 +98,6 @@ export interface Job {
 /** The work PromenADE asked of agents, by kind: one job of each kind at a time. */
 export const useJobs = create<{ jobs: Partial<Record<JobKind, Job>> }>(() => ({ jobs: {} }));
 
-export function endJob(kind: JobKind): void {
-  useJobs.setState((s) => {
-    const { [kind]: _, ...jobs } = s.jobs;
-    return { jobs };
-  });
-}
-
 /** A job's next state as its session's status changes: null once its turn is over. */
 export function nextJob(job: Job, task: AgentTask | undefined): Job | null {
   if (!task || task.status === "failed" || task.status === "limited" || task.status === "archived") return null;

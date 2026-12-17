@@ -1,8 +1,7 @@
 /**
  * The AI review plan (feature 4): what an agent made of the changes, set with its
- * `show_review_plan` MCP tool, as a merge request page would show it: an overview, the risks
- * and the questions for the author, and the files in the order the agent recommends reviewing
- * them. The Review window lists the code first in that order, the trivial files folded away,
+ * `show_review_plan` MCP tool, as a merge request page would show it: an overview, the risks,
+ * and the files in the order the agent recommends reviewing them, each with its mark. The Review window lists the code first in that order, the trivial files folded away,
  * then the tests apart at the end (tests go last even without a plan).
  */
 import { create } from "zustand";
@@ -20,9 +19,11 @@ export interface PlanFile {
   focus: string | null;
   /** A test file: listed apart, after the code. */
   test: boolean;
+  /** The reviewer's mark for the change's quality, out of 10. */
+  score?: number;
 }
 
-/** A risk or a question about the merge request, optionally tied to a place in the code. */
+/** A risk of the merge request, optionally tied to a place in the code. */
 export interface PlanPoint {
   text: string;
   /** Absolute path. */
@@ -36,24 +37,68 @@ export interface ReviewPlan {
   /** The merge request page's body: Markdown, Mermaid diagrams included. */
   overview: string | null;
   risks: PlanPoint[];
-  questions: PlanPoint[];
   /** In the order to review them. */
   files: PlanFile[];
 }
+
+/** How a mark out of 10 reads: poor up to 4, fair up to 7, good above. */
+export const scoreLevel = (score: number): "low" | "mid" | "high" => (score <= 4 ? "low" : score <= 7 ? "mid" : "high");
 
 export const usePlan = create<{ plan: ReviewPlan | null }>(() => ({ plan: null }));
 
 export const setPlan = (plan: ReviewPlan) => usePlan.setState({ plan });
 export const clearPlan = () => usePlan.setState({ plan: null });
 
-/** Adds a risk or a question to the plan (an agent may still send them as code notes). */
-export function addPlanPoint(kind: "risk" | "question", point: PlanPoint): void {
+const EMPTY_PLAN: ReviewPlan = { summary: null, overview: null, risks: [], files: [] };
+
+/** Adds a risk to the plan (an agent may still send one as a code note). */
+export function addPlanRisk(point: PlanPoint): void {
   usePlan.setState(({ plan }) => {
-    const base: ReviewPlan = plan ?? { summary: null, overview: null, risks: [], questions: [], files: [] };
-    return kind === "risk"
-      ? { plan: { ...base, risks: [...base.risks, point] } }
-      : { plan: { ...base, questions: [...base.questions, point] } };
+    const base = plan ?? EMPTY_PLAN;
+    return { plan: { ...base, risks: [...base.risks, point] } };
   });
+}
+
+/** What a later `show_review_plan` call of the same review changes: only what it gives. */
+export interface PlanUpdate {
+  summary?: string | null;
+  overview?: string | null;
+  risks?: PlanPoint[];
+  /** Merged by path: new fields win, missing ones keep their value; the given order comes first. */
+  files?: Array<Partial<PlanFile> & { path: string }>;
+}
+
+/**
+ * `plan` updated with `update`. The files given come first in their order, each merged with its
+ * previous entry; the files the update leaves out keep their place after them. A file new to the
+ * plan needs its risk and its summary.
+ */
+export function mergePlan(plan: ReviewPlan | null, update: PlanUpdate): ReviewPlan {
+  const base = plan ?? EMPTY_PLAN;
+  let files = base.files;
+  if (update.files?.length) {
+    const previous = new Map(base.files.map((f) => [pathKey(f.path), f]));
+    const given = new Set<string>();
+    const merged: PlanFile[] = [];
+    for (const f of update.files) {
+      const key = pathKey(f.path);
+      if (given.has(key)) continue;
+      const before = previous.get(key);
+      const defined = Object.fromEntries(Object.entries(f).filter(([, v]) => v !== undefined)) as Partial<PlanFile>;
+      const entry = { ...before, ...defined } as Partial<PlanFile>;
+      if (!entry.risk || !entry.summary)
+        throw new Error(`${f.path}: a file new to the plan needs a risk and a summary`);
+      given.add(key);
+      merged.push({ focus: null, test: false, ...entry, path: before?.path ?? f.path } as PlanFile);
+    }
+    files = [...merged, ...base.files.filter((f) => !given.has(pathKey(f.path)))];
+  }
+  return {
+    summary: update.summary !== undefined ? update.summary : base.summary,
+    overview: update.overview !== undefined ? update.overview : base.overview,
+    risks: update.risks ?? base.risks,
+    files,
+  };
 }
 
 /** Test files by their usual places and names (pytest, JUnit, Jest/Vitest, Go, RSpec). */

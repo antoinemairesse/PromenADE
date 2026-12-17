@@ -1,41 +1,140 @@
 /*
- * Simple review marks in the editor (editor.ts). Global classes: CodeMirror decorations
- * name them. Colours come from the diff vocabulary of the theme tokens.
+ * Simple review marks in the editor (editor.ts, foldUnchanged.ts): GitLab's inline diff, green
+ * lines for the new code and red ones above for what it replaced. Global classes: CodeMirror
+ * decorations name them. Colours come from the diff vocabulary of the theme tokens (the IDE's
+ * "deleted" is grey: removed lines are red, from the danger colour, as in GitLab).
  */
-.ade-review-added {
-  background: color-mix(in srgb, var(--diff-inserted) 75%, transparent);
+.cm-editor {
+  --ade-diff-added: var(--diff-inserted);
+  --ade-diff-added-word: var(--diff-inserted-stripe);
+  --ade-diff-added-gutter: color-mix(in srgb, var(--diff-inserted-stripe) 30%, var(--diff-inserted));
+  --ade-diff-removed: color-mix(in srgb, var(--danger) 17%, var(--bg-editor));
+  --ade-diff-removed-word: color-mix(in srgb, var(--danger) 36%, var(--bg-editor));
+  --ade-diff-removed-gutter: color-mix(in srgb, var(--danger) 23%, var(--bg-editor));
 }
 
-.ade-review-modified {
-  background: color-mix(in srgb, var(--diff-modified) 75%, transparent);
+:root[data-theme="light"] .cm-editor {
+  --ade-diff-added: color-mix(in srgb, var(--diff-inserted) 50%, var(--bg-editor));
+  --ade-diff-added-word: var(--diff-inserted);
+  --ade-diff-added-gutter: color-mix(in srgb, var(--diff-inserted) 75%, var(--bg-editor));
+  --ade-diff-removed: color-mix(in srgb, var(--danger) 11%, var(--bg-editor));
+  --ade-diff-removed-word: color-mix(in srgb, var(--danger) 27%, var(--bg-editor));
+  --ade-diff-removed-gutter: color-mix(in srgb, var(--danger) 17%, var(--bg-editor));
 }
 
-.ade-review-removed {
-  padding: 0 2px 0 6px;
-  background: color-mix(in srgb, var(--danger) 12%, transparent);
-  box-shadow: inset 2px 0 0 color-mix(in srgb, var(--danger) 60%, transparent);
+/* On the row pseudo-element (cm-openidea-lineBg), under the selection. */
+.cm-editor .cm-line.ade-review-added {
+  --openidea-line-bg: var(--ade-diff-added);
+}
+
+.cm-editor .cm-line.ade-review-added.cm-activeLine {
+  --openidea-line-bg: color-mix(in srgb, var(--ade-diff-added) 65%, var(--ade-diff-added-word));
+}
+
+.ade-review-added-word {
+  border-radius: 2px;
+  background: var(--ade-diff-added-word);
+}
+
+.cm-editor .cm-gutterElement.ade-review-added-gutter {
+  background: var(--ade-diff-added-gutter);
   color: var(--fg-secondary);
+}
+
+.cm-editor .cm-gutterElement.ade-review-removed-gutter {
+  background: var(--ade-diff-removed-gutter);
+}
+
+/* The removed lines: read-only rows set like the editor's lines (its font, line height and inset). */
+.ade-review-removed {
+  background: var(--ade-diff-removed);
+  color: var(--fg);
   user-select: text;
+  cursor: text;
 }
 
 .ade-review-removed-line {
+  min-height: var(--openidea-editor-line-height, var(--lh-code));
+  padding: 0 16px 0 2.5px;
   white-space: pre;
 }
 
-.ade-review-inserted-text {
-  background: color-mix(in srgb, var(--vcs-added) 30%, transparent);
-  border-radius: 2px;
+.cm-lineWrapping .ade-review-removed-line {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
-.ade-review-removed-text {
-  padding: 0 1px;
+.ade-review-removed-word {
   border-radius: 2px;
-  background: color-mix(in srgb, var(--danger) 16%, transparent);
-  color: var(--danger);
-  text-decoration: line-through;
+  background: var(--ade-diff-removed-word);
 }
 
-/* Notes an agent leaves on the code (annotations.ts): an icon in the gutter, open under the lines. */
+/* Folded unchanged code: a bar across the editor that expands on click, like the diff viewer's. */
+.ade-review-fold {
+  display: flex;
+  align-items: stretch;
+  min-height: max(26px, var(--openidea-editor-line-height, var(--lh-code)));
+  background: color-mix(in srgb, var(--fg) 5%, var(--bg-editor));
+  font-family: var(--font-ui);
+  font-size: var(--fs-ui);
+  line-height: 1.4;
+  user-select: none;
+}
+
+.cm-editor .cm-gutterElement.ade-review-fold-gutter {
+  background: color-mix(in srgb, var(--fg) 5%, var(--bg-editor));
+}
+
+.ade-review-fold button {
+  display: flex;
+  align-items: center;
+  border: 0;
+  background: none;
+  color: var(--fg-secondary);
+  font: inherit;
+  cursor: pointer;
+}
+
+.ade-review-fold button:hover,
+.ade-review-fold button:focus-visible {
+  background: var(--bg-hover);
+  color: var(--fg-strong);
+}
+
+.ade-review-fold button:focus-visible {
+  outline-offset: -2px;
+}
+
+.ade-review-fold-expand {
+  flex: 1;
+  min-width: 0;
+  gap: var(--space-1-5);
+  padding: 0 var(--space-3) 0 var(--space-1);
+  text-align: start;
+}
+
+/* The diff viewer's folded-unchanged wave. */
+.ade-review-fold-expand::after {
+  content: "";
+  flex: 1;
+  height: var(--space-1);
+  margin-inline-start: var(--space-2);
+  background: repeating-linear-gradient(-45deg, var(--diff-separator-wave) 0 1px, transparent 1px 5px);
+}
+
+.ade-review-fold-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ade-review-fold-all {
+  flex: none;
+  padding: 0 var(--space-3);
+  white-space: nowrap;
+}
+
+/* Notes an agent leaves on the code (annotations.ts): an icon in the gutter, open above the lines. */
 .ade-annotation-toggle {
   --ade-annotation: var(--accent);
   display: inline-flex;
@@ -63,6 +162,45 @@
 .ade-annotation-toggle[data-kind="question"],
 .ade-annotation[data-kind="question"] {
   --ade-annotation: var(--vcs-modified);
+}
+
+/* A block's risk (annotations.ts `levelIcon`): bars filled by level, coloured by it too. */
+:is(.ade-annotation-toggle, .ade-annotation-level)[data-level="low"] {
+  --ade-level: var(--success);
+}
+
+:is(.ade-annotation-toggle, .ade-annotation-level)[data-level="medium"] {
+  --ade-level: var(--warning);
+}
+
+:is(.ade-annotation-toggle, .ade-annotation-level)[data-level="high"] {
+  --ade-level: var(--danger);
+}
+
+.ade-annotation-toggle[data-level] {
+  --ade-annotation: var(--ade-level);
+  color: var(--ade-level);
+}
+
+.ade-annotation-bar-on {
+  fill: currentColor;
+}
+
+.ade-annotation-bar-off {
+  fill: currentColor;
+  opacity: 0.3;
+}
+
+.ade-annotation-level {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 0 var(--space-1-5);
+  border-radius: var(--radius-control);
+  background: color-mix(in srgb, var(--ade-level) 14%, transparent);
+  color: var(--ade-level);
+  font-size: 0.92em;
+  font-weight: 600;
 }
 
 .ade-annotation {

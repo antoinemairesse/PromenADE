@@ -1,6 +1,7 @@
 /**
- * Claude's usage. In the status bar, the tightest limit ("Claude 5h 42%"); at the foot of the
- * simple view's bar, a ring filled to the 5-hour window, coloured by how full it is. Both open a
+ * Claude's usage. In the status bar, a small donut filled to the 5-hour window and coloured by
+ * how full it is, then the tightest limit ("Claude 5h 42%"); at the foot of the simple view's
+ * bar, the same ring, larger. Both open a
  * popover with every window and when it resets; the status bar's also lists the open Claude
  * sessions, each one click away.
  */
@@ -34,26 +35,28 @@ function useNow() {
 }
 
 /** A ring filled to `percent` of the 5-hour window, nothing written: the popover has the rest. */
-function Ring({ percent }: { percent: number }) {
-  const r = 9;
+function Ring({ percent, size = 24 }: { percent: number; size?: number }) {
+  // A 3px stroke (UsageStatus.module.css): a donut rather than a thin ring at the status bar's size.
+  const r = (size - 3) / 2;
   const c = 2 * Math.PI * r;
+  const mid = size / 2;
   return (
     <svg
       className={styles.ring}
       data-heat={heat(percent)}
-      width="24"
-      height="24"
-      viewBox="0 0 24 24"
+      width={size}
+      height={size}
+      viewBox={`0 0 ${size} ${size}`}
       aria-hidden="true"
     >
-      <circle className={styles.track} cx="12" cy="12" r={r} />
+      <circle className={styles.track} cx={mid} cy={mid} r={r} />
       <circle
         className={styles.arc}
-        cx="12"
-        cy="12"
+        cx={mid}
+        cy={mid}
         r={r}
         strokeDasharray={`${(c * Math.max(percent, 2)) / 100} ${c}`}
-        transform="rotate(-90 12 12)"
+        transform={`rotate(-90 ${mid} ${mid})`}
       />
     </svg>
   );
@@ -97,6 +100,7 @@ export function UsageStatus({ variant = "text" }: { variant?: "text" | "ring" })
           onClick={() => setOpen((o) => !o)}
           data-tooltip={topParts?.detail ?? tx("Claude sessions")}
         >
+          {(fiveHour ?? top) && <Ring percent={limitParts(fiveHour ?? top!, now).percent} size={14} />}
           <span className={styles.claude}>Claude</span>
           {topParts ? `${topParts.windowShort} ${topParts.percent}%` : sessions.length}
         </button>

@@ -8,6 +8,7 @@ import {
   annotationEditorExtension,
   clearAnnotations,
   resetAnnotations,
+  toggleAllAnnotations,
   toggleAnnotations,
   toggleAnnotationsAt,
   useAnnotations,
@@ -47,7 +48,7 @@ describe("annotations in the editor", () => {
     ]);
   });
 
-  it("opens a note under its lines from its icon, and folds it again", async () => {
+  it("opens a note above its lines from its icon, and folds it again", async () => {
     addAnnotation({ path: PATH, line: 2, endLine: 3, text: "Why this", kind: "risk" });
     await flush();
     press(icons()[0]!);
@@ -56,8 +57,8 @@ describe("annotations in the editor", () => {
       ["risk", "Why this"],
     ]);
     expect(blocks()[0]!.textContent).toContain("Lines 2–3");
-    // Under line 3, so the code clicked stays where it is.
-    expect(blocks()[0]!.previousElementSibling?.textContent).toBe("three");
+    // Above line 2, the first of the block it explains.
+    expect(blocks()[0]!.nextElementSibling?.textContent).toBe("two");
     expect(icons()[0]!.getAttribute("aria-pressed")).toBe("true");
     press(icons()[0]!);
     await flush();
@@ -115,6 +116,34 @@ describe("annotations in the editor", () => {
     expect(clearAnnotations("\\repo\\a.ts")).toBe(1);
     await flush();
     expect(blocks()).toEqual([]);
+  });
+
+  it("keeps every note open in Expand All mode, those added later too", async () => {
+    addAnnotation({ path: PATH, line: 1, endLine: 1, text: "a", kind: "note" });
+    await flush();
+    toggleAllAnnotations();
+    addAnnotation({ path: PATH, line: 3, endLine: 3, text: "b", kind: "risk" });
+    await flush();
+    expect(blocks().map((b) => b.querySelector(".ade-annotation-text")?.textContent?.trim())).toEqual(["a", "b"]);
+    expect(useAnnotations.getState().all).toBe(true);
+    toggleAllAnnotations();
+    await flush();
+    expect(blocks()).toEqual([]);
+  });
+
+  it("shows the risk of the block a note explains, in the gutter and in the note", async () => {
+    const a = addAnnotation({ path: PATH, line: 2, endLine: 2, text: "a", kind: "note", level: "high" });
+    addAnnotation({ path: PATH, line: 3, endLine: 3, text: "b", kind: "note" });
+    await flush();
+    expect(icons().map((i) => [i.dataset.level, i.title, i.querySelectorAll(".ade-annotation-bar-on").length])).toEqual(
+      [
+        ["high", "High risk · Show Explanation", 3],
+        [undefined, "Show Explanation", 0],
+      ],
+    );
+    toggleAnnotations([a.id]);
+    await flush();
+    expect(blocks()[0]!.querySelector(".ade-annotation-level")?.textContent).toBe("High risk");
   });
 
   it("follows its code when lines are added above", async () => {
