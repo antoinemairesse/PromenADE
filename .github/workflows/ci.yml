@@ -15,7 +15,9 @@ concurrency:
   group: ci-${{ github.ref }}
   # A newer push supersedes a pull request's run in progress. Runs on main and in the merge
   # queue finish, so a broken main shows up and the queue's required checks report.
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  # PromenADE: on the fork a push to main supersedes the run before it too, instead of waiting
+  # for it to finish (pushes queued behind each other for hours).
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.repository != 'l0ng-ai/openidea' }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -111,7 +113,8 @@ jobs:
       fail-fast: false
       matrix:
         # Keep hosted macOS runners available for nightly and release builds.
-        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest", "windows-latest"]' || '["macos-latest", "ubuntu-latest", "windows-latest"]') }}
+        # PromenADE ships Windows and Linux only (promenade-release.yml): no macOS leg on the fork.
+        os: ${{ fromJSON((github.event_name == 'pull_request' || github.repository != 'l0ng-ai/openidea') && '["ubuntu-latest", "windows-latest"]' || '["macos-latest", "ubuntu-latest", "windows-latest"]') }}
     # Self-hosted runners (scripts/selfhost-runner) only for trusted events, and only while the
     # SELFHOSTED_RUNNERS repository variable is 'true': runs-on cannot fall back when none is online.
     runs-on: ${{ matrix.os == 'ubuntu-latest' && vars.SELFHOSTED_RUNNERS == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted", "openidea-selfhosted"]') || matrix.os }}
@@ -392,7 +395,8 @@ jobs:
     name: Frontend
     needs: changes
     if: needs.changes.outputs.frontend == 'true'
-    timeout-minutes: 30
+    # PromenADE: GitHub-hosted runners take close to 30 minutes for the tests and the build.
+    timeout-minutes: 45
     runs-on: ${{ vars.SELFHOSTED_RUNNERS == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted", "openidea-selfhosted"]') || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -443,7 +447,8 @@ jobs:
     name: E2E (${{ matrix.shard }}/4)
     needs: changes
     if: needs.changes.outputs.e2e == 'true'
-    timeout-minutes: 45
+    # PromenADE: a shard takes 30–43 minutes on GitHub-hosted runners.
+    timeout-minutes: 60
     # ubuntu-latest now resolves to 26.04, where Playwright's --with-deps apt list no longer
     # resolves (25 'Unable to locate package' errors); pin the E2E shards to 24.04 until
     # Playwright supports 26.04.

@@ -773,7 +773,8 @@ mod tests {
             )
             .unwrap_err();
             assert_eq!(std::fs::read_to_string(&args).unwrap().trim(), "-s R5 install -r -t -d /out/x.apk");
-            assert_eq!(lines[0], "Performing Streamed Install");
+            // stdout and stderr are read on their own threads: either line may come first.
+            assert!(lines.iter().any(|l| l == "Performing Streamed Install"), "{lines:?}");
             assert!(err.message.contains("Uninstall a.b from R5"), "{}", err.message);
             let adb = fake_adb(temp.path(), "echo 'Performing Streamed Install'; echo Success");
             install_with(&adb, "R5", &[], Path::new("x.apk"), "a.b", &cancel, &mut |_, _| {}).unwrap();

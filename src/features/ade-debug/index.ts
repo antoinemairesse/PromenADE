@@ -11,8 +11,6 @@ import { DebugStatus } from "./DebugStatus";
 import { DEBUG_PAGE_KIND, openDebugPage } from "./page";
 import { restoreDebugMode, setDebugMode, useDebug } from "./recorder";
 
-export { debugEvent, debugSpan } from "./recorder";
-
 export function activate(): () => void {
   const disposers = [
     restoreDebugMode(),

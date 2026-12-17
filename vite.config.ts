@@ -7,6 +7,25 @@ import process from "node:process";
 
 const host = process.env.TAURI_DEV_HOST;
 const webServer = process.env.OPENIDEA_WEB_SERVER;
+// PromenADE: a vanilla build behaves like upstream OpenIDEA, for upstream's e2e suite.
+const promenadeVanilla = process.env.VITE_PROMENADE_VANILLA === "1";
+const VANILLA_SHELL = "\0promenade-vanilla-shell";
+
+/**
+ * In a vanilla build, PromenADE's shell (`@/features/ade-shell`) is replaced by one that keeps
+ * every upstream feature and activates none of PromenADE's, so none of its modules or styles
+ * load. Registered in both builds, and without an alias, so they share the optimized deps cache.
+ */
+function promenadeVanillaPlugin(): Plugin {
+  const shell = /[\\/]src[\\/]features[\\/]ade-shell$/;
+  return {
+    name: "promenade:vanilla",
+    enforce: "pre",
+    resolveId: (id) => (id === VANILLA_SHELL || (promenadeVanilla && shell.test(id)) ? VANILLA_SHELL : null),
+    load: (id) =>
+      id === VANILLA_SHELL ? "export const activate = () => {};\nexport const keepFeature = () => true;\n" : null,
+  };
+}
 
 const VIRTUAL_MDX_GUEST = "virtual:mdx-guest-bundle";
 const RESOLVED_MDX_GUEST = `\0${VIRTUAL_MDX_GUEST}`;
@@ -86,7 +105,7 @@ export default defineConfig(() => ({
         : "width=device-width, initial-scale=1.0",
     ),
   },
-  plugins: [react(), mdxGuestBundlePlugin()],
+  plugins: [react(), mdxGuestBundlePlugin(), promenadeVanillaPlugin()],
   resolve: {
     alias: [
       { find: "@", replacement: fileURLToPath(new URL("./src", import.meta.url)) },

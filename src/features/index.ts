@@ -65,8 +65,9 @@ import { activate as lspMessages } from "./lsp-messages";
 import { activate as mobilePairing } from "./mobile-pairing";
 import { activate as remoteDev } from "./remote-dev";
 import { activate as whatsNew } from "./whats-new";
-// PromenADE
-import { activate as adeShell, keepFeature } from "./ade-shell";
+// PromenADE. A vanilla build (VITE_PROMENADE_VANILLA=1, vite.config.ts) swaps this module for one
+// that keeps every upstream feature and activates nothing of PromenADE's: upstream's e2e suite.
+import { activate as adeShell, keepFeature } from "@/features/ade-shell";
 
 type Activate = () => void | (() => void);
 

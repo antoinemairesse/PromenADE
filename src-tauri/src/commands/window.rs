@@ -656,8 +656,6 @@ pub fn updates_configured<R: tauri::Runtime>(app: &AppHandle<R>) -> bool {
     !config_endpoints(app).is_empty() || update_endpoint_env().is_some()
 }
 
-const CNB_ENDPOINT: &str = "https://cnb.cool/l0ng-ai/openidea/-/releases/latest/download/latest.json";
-
 fn config_endpoints<R: tauri::Runtime>(app: &AppHandle<R>) -> Vec<String> {
     app.config()
         .plugins
@@ -670,36 +668,24 @@ fn config_endpoints<R: tauri::Runtime>(app: &AppHandle<R>) -> Vec<String> {
 }
 
 /// The Stable channel's GitHub manifest, `plugins.updater.endpoints` of a stable build.
-const STABLE_ENDPOINT: &str = "https://github.com/l0ng-ai/openidea/releases/latest/download/latest.json";
+/// PromenADE: its own releases (promenade-release.yml), not upstream's.
+#[cfg(test)]
+const STABLE_ENDPOINT: &str = "https://github.com/antoinemairesse/PromenADE/releases/latest/download/latest.json";
 /// The Nightly channel's manifest, which `scripts/nightly-prepare.ts` writes into a nightly build.
+#[cfg(test)]
 const NIGHTLY_ENDPOINT: &str = "https://github.com/l0ng-ai/openidea/releases/download/nightly/latest.json";
 
-/// The endpoints tried in order. The build's configured endpoint serves its own channel and
-/// the other channel's manifest is the official one. Stable tries `source` first and the other
-/// source when it fails or has no manifest; Nightly is on GitHub only, as the CNB mirror carries
-/// stable releases. Bundles of both channels are signed with one key, so any of them verifies.
-/// No configured endpoint (a build without updates) means no endpoint at all.
-fn source_endpoints(official: Vec<String>, channel: UpdateChannel, source: UpdateSource, version: &str) -> Vec<String> {
-    if official.is_empty() {
-        return official;
-    }
-    let github = if channel == UpdateChannel::of_version(version) {
-        official
-    } else {
-        vec![
-            match channel {
-                UpdateChannel::Stable => STABLE_ENDPOINT,
-                UpdateChannel::Nightly => NIGHTLY_ENDPOINT,
-            }
-            .to_string(),
-        ]
-    };
-    let mirror = vec![CNB_ENDPOINT.to_string()];
-    match (channel, source) {
-        (UpdateChannel::Nightly, _) => github,
-        (UpdateChannel::Stable, UpdateSource::Github) => [github, mirror].concat(),
-        (UpdateChannel::Stable, UpdateSource::Cnb) => [mirror, github].concat(),
-    }
+/// The endpoints tried in order: PromenADE checks only the build's configured endpoint, its own
+/// releases, whatever the channel and source. Upstream's CNB mirror and nightly manifests list
+/// OpenIDEA builds signed with the key this fork still carries in tauri.conf.json, so following
+/// them would install OpenIDEA over PromenADE. No configured endpoint means no endpoint at all.
+fn source_endpoints(
+    official: Vec<String>,
+    _channel: UpdateChannel,
+    _source: UpdateSource,
+    _version: &str,
+) -> Vec<String> {
+    official
 }
 
 /// `OPENIDEA_UPDATE_ENDPOINT` when set, which overrides both channels; else the endpoints of
@@ -1096,32 +1082,19 @@ mod tests {
         );
     }
 
-    /// Channel × source × build: a build's configured endpoint serves its own channel, the
-    /// other channel uses the official manifest, and only Stable has the CNB mirror.
+    /// PromenADE never follows upstream's manifests: every channel and source gets the build's
+    /// own endpoint only.
     #[test]
-    fn endpoints_follow_the_channel_and_source() {
-        use UpdateChannel::{Nightly, Stable};
-        use UpdateSource::{Cnb, Github};
-        let stable_build = "0.1.57";
-        let nightly_build = "0.1.58-nightly.20261203";
-        let stable = || vec![STABLE_ENDPOINT.to_string()];
-        let nightly = || vec![NIGHTLY_ENDPOINT.to_string()];
-        let cnb = CNB_ENDPOINT.to_string();
-        for (official, version, channel, source, expected) in [
-            (stable(), stable_build, Stable, Github, vec![STABLE_ENDPOINT.into(), cnb.clone()]),
-            (stable(), stable_build, Stable, Cnb, vec![cnb.clone(), STABLE_ENDPOINT.into()]),
-            (stable(), stable_build, Nightly, Github, nightly()),
-            (stable(), stable_build, Nightly, Cnb, nightly()),
-            (nightly(), nightly_build, Nightly, Github, nightly()),
-            (nightly(), nightly_build, Nightly, Cnb, nightly()),
-            (nightly(), nightly_build, Stable, Github, vec![STABLE_ENDPOINT.into(), cnb.clone()]),
-            (nightly(), nightly_build, Stable, Cnb, vec![cnb.clone(), STABLE_ENDPOINT.into()]),
-        ] {
-            assert_eq!(
-                source_endpoints(official, channel, source, version),
-                expected,
-                "{version} on {channel:?} via {source:?}"
-            );
+    fn endpoints_are_promenades_own_on_every_channel() {
+        let own = || vec![STABLE_ENDPOINT.to_string()];
+        for channel in [UpdateChannel::Stable, UpdateChannel::Nightly] {
+            for source in [UpdateSource::Github, UpdateSource::Cnb] {
+                for version in ["0.1.57", "0.1.58-nightly.20261203"] {
+                    let got = source_endpoints(own(), channel, source, version);
+                    assert_eq!(got, own(), "{version} on {channel:?} via {source:?}");
+                    assert!(got.iter().all(|u| !u.contains("l0ng-ai")));
+                }
+            }
         }
     }
 

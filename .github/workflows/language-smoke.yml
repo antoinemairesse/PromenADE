@@ -74,7 +74,8 @@ permissions:
 concurrency:
   group: language-smoke-${{ github.ref }}
   # A new push supersedes a PR's run; on main every merge runs to the end (and saves the cache).
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  # PromenADE: on the fork a push to main supersedes the run before it too.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.repository != 'l0ng-ai/openidea' }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -215,6 +216,9 @@ jobs:
   smoke:
     name: Language smoke (${{ matrix.group.name }})
     needs: [changes, build]
+    # PromenADE: the smoke downloads from Maven Central, Gradle and the language servers' hosts,
+    # which rate-limit shared runners (HTTP 429): on the fork a failure is reported, not blocking.
+    continue-on-error: ${{ github.repository != 'l0ng-ai/openidea' }}
     strategy:
       fail-fast: false
       matrix:

@@ -16,6 +16,8 @@ cd "$(dirname "$0")/.."
 
 bundles="${1:-deb}"
 export CARGO_PROFILE_RELEASE_CODEGEN_UNITS="${CARGO_PROFILE_RELEASE_CODEGEN_UNITS:-16}"
+# No thin LTO: it re-optimises the whole program on one core while linking (11 minutes).
+export CARGO_PROFILE_RELEASE_LTO="${CARGO_PROFILE_RELEASE_LTO:-false}"
 # No updater artifacts: they need a signing key this build does not have.
 config='{"build":{"beforeBuildCommand":"pnpm exec tsrs --noEmit && pnpm exec vite build && node scripts/check-webkit.ts"},"bundle":{"createUpdaterArtifacts":false}}'
 

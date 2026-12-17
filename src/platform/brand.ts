@@ -5,14 +5,14 @@
  * name (the `X-OpenIDEA-Project` header, `OpenIDEA.app`) are left as they are.
  *
  * Upstream tests assert upstream's text, so branding is off under Vitest unless a test turns
- * it on.
+ * it on, and in a vanilla build (`VITE_PROMENADE_VANILLA=1`, upstream's e2e suite).
  */
 export const PRODUCT_NAME = "PromenADE";
 
 // No lookbehind: the regex must run on WebKit (webkitCompatibility.test.ts).
 const UPSTREAM_NAME = /(^|[^\w-])OpenIDEA(?![\w-]|\.app)/g;
 
-let enabled = import.meta.env.MODE !== "test";
+let enabled = import.meta.env.MODE !== "test" && import.meta.env.VITE_PROMENADE_VANILLA !== "1";
 
 /** Turns branding on or off; for tests. */
 export function setBranding(on: boolean): void {

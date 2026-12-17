@@ -43,6 +43,8 @@ jobs:
   # The version is the one in the tagged commit, so the repository always says what was
   # shipped; a tag that disagrees with it is a mistake, not an override.
   version:
+    # PromenADE has no mobile app: the fork skips upstream's (the Android and iOS jobs need this one).
+    if: github.repository == 'l0ng-ai/openidea'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:

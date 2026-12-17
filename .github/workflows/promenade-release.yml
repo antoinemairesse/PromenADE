@@ -25,8 +25,12 @@ env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: 0
   # Upstream's 1 codegen unit compiles the biggest crates on one core each, one after the
-  # other: most of a release build's hour. 16 is cargo's default; the thin LTO stays.
+  # other: most of a release build's hour. 16 is cargo's default.
   CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 16
+  # Upstream's thin LTO re-optimises the whole program while linking: 11 minutes on one core at
+  # the very end of the build (measured with --timings), for a few percent of Rust speed. Off,
+  # the link takes seconds; every feature is the same, the binary is bigger.
+  CARGO_PROFILE_RELEASE_LTO: "false"
 
 jobs:
   # One draft release that both builds upload into, published once they are done.

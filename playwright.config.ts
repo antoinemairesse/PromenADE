@@ -6,6 +6,17 @@
 import { defineConfig, devices } from "@playwright/test";
 
 const PORT = Number(process.env.OPENIDEA_E2E_PORT ?? 1450);
+// PromenADE: upstream's specs run on a vanilla build (VITE_PROMENADE_VANILLA=1, vite.config.ts),
+// which behaves like upstream OpenIDEA; PromenADE's own specs on its workbench, one port up.
+const PROMENADE_PORT = PORT + 1;
+const PROMENADE_SPECS = /[\\/]promenade[^\\/]*\.spec\.ts$/;
+const chrome = {
+  ...devices["Desktop Chrome"],
+  viewport: { width: 1400, height: 900 },
+  // The specs use the macOS keymap (⌘-shortcuts) on every host OS.
+  userAgent:
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36",
+};
 
 export default defineConfig({
   testDir: "./e2e",
@@ -40,23 +51,23 @@ export default defineConfig({
       ],
       use: { ...devices["Desktop Safari"], viewport: { width: 1400, height: 900 } },
     },
+    { name: "chromium", testIgnore: PROMENADE_SPECS, use: chrome },
     {
-      name: "chromium",
-      use: {
-        ...devices["Desktop Chrome"],
-        viewport: { width: 1400, height: 900 },
-        // The specs use the macOS keymap (⌘-shortcuts) on every host OS.
-        userAgent:
-          "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36",
-      },
+      name: "promenade",
+      testMatch: PROMENADE_SPECS,
+      use: { ...chrome, baseURL: `http://localhost:${PROMENADE_PORT}` },
     },
   ],
-  webServer: {
-    command: `pnpm exec vite --port ${PORT} --strictPort`,
-    url: `http://localhost:${PORT}`,
+  webServer: [
+    { port: PORT, vanilla: "1" },
+    { port: PROMENADE_PORT, vanilla: "0" },
+  ].map(({ port, vanilla }) => ({
+    command: `pnpm exec vite --port ${port} --strictPort`,
+    url: `http://localhost:${port}`,
     reuseExistingServer: !process.env.CI,
     timeout: 60_000,
-    stdout: "ignore",
-    stderr: "pipe",
-  },
+    env: { VITE_PROMENADE_VANILLA: vanilla },
+    stdout: "ignore" as const,
+    stderr: "pipe" as const,
+  })),
 });
