@@ -257,6 +257,11 @@
   padding: 8px 10px;
   color: var(--fg-muted);
 }
+.emptyHint {
+  margin: 6px 0 0;
+  font-size: var(--fs-ui);
+  line-height: 1.4;
+}
 
 /* Folders: a row like a session's, its sessions indented below. */
 .heading {

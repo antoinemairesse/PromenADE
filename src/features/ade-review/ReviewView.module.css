@@ -412,6 +412,23 @@
   background: var(--bg-hover);
 }
 
+/* Files changed since the AI review: their notes may be out of date. */
+.stale {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  margin: var(--space-1-5) var(--space-2) 0;
+  padding: 6px 8px;
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-control);
+  color: var(--fg-secondary);
+  font-size: var(--fs-small);
+}
+.stale > :first-child {
+  flex: none;
+  color: var(--accent);
+}
+
 /* Many files changed: the target branch may be the wrong one. */
 .manyFiles {
   display: flex;

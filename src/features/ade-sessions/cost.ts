@@ -3,11 +3,12 @@
  * how full its context window is.
  *
  * The cost is the one the agent reports (Claude Code reports what the session would cost on the
- * API, subscription or not); without one, it is estimated from the turns' token counts at the
+ * API, subscription or not), summed over the agent's restarts (`costLedger.ts`); without one, it is estimated from the turns' token counts at the
  * model's public API prices. Cache writes are not reported per turn, so an estimate is a little
  * low.
  */
 import type { AgentEntry, AgentTask, AgentTokens } from "@/bindings";
+import { costTotal, reportedCost, type CostRecord } from "./costLedger";
 
 /** A Claude model family and version, from an id or a name: `claude-opus-4-5`, `Opus 4.5`, `opus`. */
 export interface ClaudeModel {
@@ -106,14 +107,17 @@ export interface SessionCost {
   estimated: boolean;
 }
 
-/** What the session has cost: as the agent reports it, else estimated from its turns' tokens. */
+/**
+ * What the session has cost: as the agent reports it, with what its earlier processes spent
+ * (`record`, see `costLedger.ts`), else estimated from its turns' tokens.
+ */
 export function sessionCost(
   task: Pick<AgentTask, "usage" | "config" | "model" | "provider">,
   entries: readonly AgentEntry[] | undefined,
+  record?: CostRecord,
 ): SessionCost | null {
-  const reported = task.usage?.cost;
-  if (reported?.amount != null && reported.currency.toUpperCase() === "USD")
-    return { amount: reported.amount, estimated: false };
+  const total = costTotal(record, reportedCost(task));
+  if (total != null) return { amount: total, estimated: false };
   const model = sessionModel(task);
   if (!model || !entries) return null;
   const price = priceOf(model);

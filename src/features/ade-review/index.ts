@@ -10,10 +10,10 @@ import { onIdeEvent } from "@/platform/ipc";
 import { useProject } from "@/platform/project";
 import { lazyComponent } from "@/ui";
 import { registerEditorKind, registerOverlay, registerToolWindow, toolWindowService } from "@/workbench/contributions";
-import { chooseNoteStyle, chooseReviewLanguage, openReviewDialog, reviewWithAi } from "./aiReview";
+import { chooseNoteStyle, chooseReviewLanguage, openReviewDialog, reviewWithAi, updateNotes } from "./aiReview";
 import { followReviewPersistence } from "./persist";
 import { ReviewAiDialog } from "./ReviewAiDialog";
-import { followLineStats } from "./stats";
+import { followLineStats, useLineStats } from "./stats";
 import {
   annotationEditorExtension,
   annotationsAt,
@@ -24,8 +24,8 @@ import {
 import { reviewEditorExtension } from "./editor";
 import { expandUnchanged, hasUnchangedFolds } from "./foldUnchanged";
 import { MERGE_REQUEST_KIND, openMergeRequestPage } from "./mergeRequest";
-import { adjacentFile } from "./model";
-import { groupFiles, usePlan } from "./plan";
+import { adjacentFile, pathKey } from "./model";
+import { changedSinceReview, groupFiles, usePlan } from "./plan";
 import { openReviewFile, ReviewView } from "./ReviewView";
 import { loadReview, reviewFileAt, startReview, stopReview, useReview } from "./store";
 import { isViewed, setViewed } from "./viewed";
@@ -81,6 +81,12 @@ function followRepository(): () => void {
     offProject();
     offSkipped();
   };
+}
+
+/** The files changed since the AI review explained them. */
+function changedFiles(): string[] {
+  const hashes = new Map(Object.entries(useLineStats.getState().stats).map(([path, s]) => [pathKey(path), s.hash]));
+  return changedSinceReview(usePlan.getState().plan, (path) => hashes.get(pathKey(path))).map((f) => f.path);
 }
 
 export function activate(): () => void {
@@ -197,6 +203,17 @@ export function activate(): () => void {
         run: async () => {
           await reviewWithAi();
         },
+      },
+      {
+        id: "promenade.review.updateNotes",
+        title: "Update Review Notes",
+        description:
+          "Asks the reviewer to review again the files changed since the AI review explained them, so their notes are up to date.",
+        category: "Review",
+        when: "projectOpen",
+        keywords: ["ai", "agent", "review", "notes", "annotations", "stale", "changed", "update", "refresh"],
+        enabled: () => changedFiles().length > 0,
+        run: () => void updateNotes(changedFiles()),
       },
       {
         id: "promenade.review.aiWithOptions",

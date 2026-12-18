@@ -21,6 +21,12 @@ export interface PlanFile {
   test: boolean;
   /** The reviewer's mark for the change's quality, out of 10. */
   score?: number;
+  /**
+   * Set once the reviewer is done with the file (its notes sent, or nothing worth a note): the
+   * file's text then (`LineStats.hash`, "" when it was not counted), to tell when it changed
+   * since and its notes may be out of date.
+   */
+  reviewed?: string;
 }
 
 /** A risk of the merge request, optionally tied to a place in the code. */
@@ -47,6 +53,34 @@ export const scoreLevel = (score: number): "low" | "mid" | "high" => (score <= 4
 export const usePlan = create<{ plan: ReviewPlan | null }>(() => ({ plan: null }));
 
 export const setPlan = (plan: ReviewPlan) => usePlan.setState({ plan });
+
+/** Marks the files of `hashes` (path → `LineStats.hash`) as done by the reviewer, with their text then. */
+export function markReviewed(hashes: ReadonlyMap<string, string>): void {
+  const plan = usePlan.getState().plan;
+  if (!plan || !hashes.size) return;
+  const byKey = new Map([...hashes].map(([path, hash]) => [pathKey(path), hash]));
+  let changed = false;
+  const files = plan.files.map((f) => {
+    const hash = byKey.get(pathKey(f.path));
+    if (hash === undefined || f.reviewed === hash) return f;
+    changed = true;
+    return { ...f, reviewed: hash };
+  });
+  if (changed) usePlan.setState({ plan: { ...plan, files } });
+}
+
+/**
+ * The plan's files the reviewer was done with whose text has changed since, by the current
+ * `hash` of each file (absolute path → `LineStats.hash`).
+ */
+export function changedSinceReview(plan: ReviewPlan | null, hashOf: (path: string) => string | undefined): PlanFile[] {
+  if (!plan) return [];
+  return plan.files.filter((f) => {
+    if (!f.reviewed) return false;
+    const now = hashOf(f.path);
+    return now !== undefined && now !== f.reviewed;
+  });
+}
 export const clearPlan = () => usePlan.setState({ plan: null });
 
 const EMPTY_PLAN: ReviewPlan = { summary: null, overview: null, risks: [], files: [] };

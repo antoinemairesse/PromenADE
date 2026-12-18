@@ -14,7 +14,7 @@ import { tx } from "@/platform/i18n";
 import { useProject } from "@/platform/project";
 import { Button, Checkbox, EmptyState, Icon, IconButton, Spinner, T, fileIconName } from "@/ui";
 import { editorService, usePaneShown } from "@/workbench/contributions";
-import { samePath, type ReviewFile } from "./model";
+import { pathKey, samePath, type ReviewFile } from "./model";
 import { chooseTarget } from "./target";
 import { startReview, useReview } from "./store";
 import { setViewed, useViewed } from "./viewed";
@@ -23,11 +23,20 @@ import { JobProgress } from "@/features/ade-agent/JobProgress";
 import { enableIdeMcp, useIdeMcp } from "@/features/ade-agent/ideMcp";
 import { useJobs } from "@/features/ade-agent/session";
 import { projectDrafts, sendDrafts, useDrafts } from "@/features/ade-comment/drafts";
-import { languageName, useReviewLanguage } from "./aiReview";
+import { languageName, updateNotes, useReviewLanguage } from "./aiReview";
 import { useLineStats, type LineStats } from "./stats";
 import { unexplained } from "./blocks";
 import { openMergeRequestPage } from "./mergeRequest";
-import { clearPlan, groupFiles, scoreLevel, usePlan, type PlanFile, type PlannedFile, type Risk } from "./plan";
+import {
+  changedSinceReview,
+  clearPlan,
+  groupFiles,
+  scoreLevel,
+  usePlan,
+  type PlanFile,
+  type PlannedFile,
+  type Risk,
+} from "./plan";
 import styles from "./ReviewView.module.css";
 
 const KIND_COLOR: Record<ChangeKind, string> = {
@@ -238,7 +247,9 @@ export function ReviewView() {
     />
   );
 
-  // Files whose every block of changes the AI review explained, out of those with changes.
+  // Files the AI review is done with (their notes sent, or nothing worth a note), or whose every
+  // block it explained, out of those with changes.
+  const reviewedKeys = new Set((plan?.files ?? []).filter((f) => f.reviewed !== undefined).map((f) => pathKey(f.path)));
   const annotated = (() => {
     if (!reviewing) return null;
     let done = 0;
@@ -247,10 +258,13 @@ export function ReviewView() {
       const blocks = lineStats[f.path]?.blocks;
       if (!blocks?.length) continue;
       total++;
-      if (!unexplained(blocks, annotationsOf(f.path, notes)).length) done++;
+      if (reviewedKeys.has(pathKey(f.path)) || !unexplained(blocks, annotationsOf(f.path, notes)).length) done++;
     }
     return { done, total, label: tx`${done}/${total} files annotated` };
   })();
+  // Files changed since the AI review was done with them: their notes may be out of date.
+  const hashes = new Map(Object.entries(lineStats).map(([path, s]) => [pathKey(path), s.hash]));
+  const changed = reviewing ? [] : changedSinceReview(plan, (path) => hashes.get(pathKey(path)));
 
   if (!project?.isGit) return <EmptyState title={tx("No Git repository in this project")} />;
   // Opening the window is asking for the review: it starts on its own.
@@ -306,6 +320,26 @@ export function ReviewView() {
               </span>
               <button type="button" className={styles.mcpOn} onClick={() => void enableIdeMcp()}>
                 {tx("Turn On")}
+              </button>
+            </div>
+          )}
+          {changed.length > 0 && (
+            <div className={styles.stale} role="note">
+              <Icon name="refresh" size={14} />
+              <span
+                className={styles.mcpOffText}
+                data-tooltip={changed.map((f) => files.find((r) => samePath(r.path, f.path))?.rel ?? f.path).join("\n")}
+              >
+                {changed.length === 1
+                  ? tx("1 file changed since the AI review: its notes may be out of date.")
+                  : tx`${changed.length} files changed since the AI review: their notes may be out of date.`}
+              </span>
+              <button
+                type="button"
+                className={styles.mcpOn}
+                onClick={() => void updateNotes(changed.map((f) => f.path))}
+              >
+                {tx("Update Notes")}
               </button>
             </div>
           )}

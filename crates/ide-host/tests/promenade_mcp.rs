@@ -134,6 +134,20 @@ async fn annotate_code_batch_resolves_the_file_of_every_note() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn annotate_code_batch_resolves_the_files_done_without_notes() {
+    let h = Harness::new();
+    let (result, requests) =
+        h.call("annotate_code_batch", json!({"done": ["src/a.txt", "src/b.txt"]}), Some("Done.")).await;
+    assert_eq!(result.unwrap(), "Done.");
+    let [McpUiRequest::Promenade { tool, args }] = requests.as_slice() else { panic!("{requests:?}") };
+    assert_eq!(tool, "annotate_code_batch");
+    assert_eq!(args["done"], json!([h.ui_path("src/a.txt"), h.ui_path("src/b.txt")]));
+    let tools = Registry::new(h.host.clone()).tools(&h.root).unwrap();
+    let batch = tools.iter().find(|t| t.name == "annotate_code_batch").unwrap();
+    assert!(!batch.input_schema["required"].as_array().unwrap().iter().any(|r| r == "notes"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_missing_file_fails_without_asking_the_window() {
     let h = Harness::new();
     let (result, requests) =

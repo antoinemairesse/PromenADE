@@ -21,6 +21,9 @@ export interface LineStats {
   removed: number;
   /** The blocks of changes, each to be explained (none for a deleted file). */
   blocks: Block[];
+  /** The file's text when counted (`contentHash`; "deleted" for a deleted file): tells whether
+   * it changed since the AI review explained it. */
+  hash?: string;
 }
 
 /** Stats by file path, for the review base they were counted against. */
@@ -59,7 +62,7 @@ async function countOne(
   try {
     if (f.kind === "deleted") {
       const before = await baseText(f, s, { keep: false });
-      return [f.path, { added: 0, removed: lineCount(before), blocks: [] }];
+      return [f.path, { added: 0, removed: lineCount(before), blocks: [], hash: "deleted" }];
     }
     if (after == null || after.length > MAX_COUNTED_CHARS) return null;
     const hash = contentHash(after);
@@ -67,7 +70,7 @@ async function countOne(
     if (known && known.base === s.base && known.hash === hash) return [f.path, known.stats];
     const before = await baseText(f, s, { keep: false });
     let stats: LineStats;
-    if (!before) stats = { added: lineCount(after), removed: 0, blocks: wholeFile(lineCount(after)) };
+    if (!before) stats = { added: lineCount(after), removed: 0, blocks: wholeFile(lineCount(after)), hash };
     else if (before.length > MAX_COUNTED_CHARS) return null;
     else {
       const hunks = await commands.vcsDiffHunks(before, after);
@@ -75,6 +78,7 @@ async function countOne(
         added: hunks.reduce((n, h) => n + h.lines, 0),
         removed: hunks.reduce((n, h) => n + h.oldLines, 0),
         blocks: blocksOf(hunks),
+        hash,
       };
     }
     counted.set(f.path, { base: s.base!, hash, stats });

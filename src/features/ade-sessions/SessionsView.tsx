@@ -13,6 +13,7 @@ import { executeAction } from "@/platform/actions";
 import { tx } from "@/platform/i18n";
 import { Icon, Menu, type MenuItem } from "@/ui";
 import { contextOf, dollars, modelName, sessionCost, shortTokens } from "./cost";
+import { useCostLedger } from "./costLedger";
 import type { EditorInput } from "@/workbench/contributions";
 import { maybeEditorService } from "@/workbench/contributions";
 import {
@@ -63,6 +64,17 @@ const NO_ITEMS: MenuItem[] = [];
 /** Drag type of a session row; its data is the session's id. */
 const DRAG_TYPE = "application/x-promenade-session";
 
+/**
+ * Upstream's Import Sessions dialog: the project's Claude Code conversations (the CLI's and the
+ * Claude app's Code tab, kept in ~/.claude/projects), Codex's and Copilot's; importing one opens
+ * a session that resumes it.
+ */
+const IMPORT_ACTION = "agents.importSessions";
+const IMPORT_HELP = () =>
+  tx(
+    "Open a past Claude Code conversation of this project (terminal or the Claude app's Code tab), or a Codex or Copilot one. Chats of the Claude app stay on Anthropic's servers and can't be imported.",
+  );
+
 const STATE_LABELS: Record<NonNullable<SessionState>, () => string> = {
   working: () => tx("Working"),
   waiting: () => tx("Needs input"),
@@ -73,8 +85,9 @@ const STATE_LABELS: Record<NonNullable<SessionState>, () => string> = {
 /** The card's second line and context bar: the model, the cost, how full the context window is. */
 function SessionFacts({ task, now }: { task: AgentTask; now: number }) {
   const entries = useAgents((s) => s.entries.get(task.id));
+  const record = useCostLedger((s) => s.records[task.id]);
   const model = modelName(task);
-  const cost = sessionCost(task, entries);
+  const cost = sessionCost(task, entries, record);
   const context = contextOf(task);
   const when = ago(task.updatedMs ?? task.createdMs, now);
   return (
@@ -84,7 +97,13 @@ function SessionFacts({ task, now }: { task: AgentTask; now: number }) {
         {cost && (
           <span
             className={styles.cost}
-            data-tooltip={cost.estimated ? tx("Estimated at the model's API prices") : tx("Cost reported by the agent")}
+            data-tooltip={
+              cost.estimated
+                ? tx("Estimated at the model's API prices")
+                : record?.carried
+                  ? tx("Cost reported by the agent, with its earlier runs")
+                  : tx("Cost reported by the agent")
+            }
           >
             {cost.estimated ? `≈ ${dollars(cost.amount)}` : dollars(cost.amount)}
           </span>
@@ -314,6 +333,15 @@ export function SessionsView() {
             {tx("Search")}
           </button>
         )}
+        <button
+          type="button"
+          className={styles.navItem}
+          data-tooltip={IMPORT_HELP()}
+          onClick={() => void executeAction(IMPORT_ACTION)}
+        >
+          <Icon name="download" size={16} />
+          {tx("Import Sessions…")}
+        </button>
       </nav>
       <div className={styles.heading}>
         {tx("Sessions")}
@@ -342,7 +370,14 @@ export function SessionsView() {
           <SessionRow key={t.id} task={t} open={t.id === current} unread={unread.has(t.id)} now={now} />
         ))}
         {!sessions.length && (
-          <li className={styles.empty}>{query ? tx("No session matches") : tx("No session yet")}</li>
+          <li className={styles.empty}>
+            {query ? tx("No session matches") : tx("No session yet")}
+            {!query && (
+              <p className={styles.emptyHint}>
+                {tx("Conversations you had with Claude Code in this project can be opened here with Import Sessions…")}
+              </p>
+            )}
+          </li>
         )}
       </ul>
     </div>

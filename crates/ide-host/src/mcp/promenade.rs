@@ -40,8 +40,8 @@ async fn check_files(paths: Vec<(String, PathBuf)>) -> IdeResult<()> {
     .await
 }
 
-/// Forwards the call to the window, its `filePath`, `files[].path`, `notes[].filePath` and the
-/// `filePath` of `risks[]` resolved.
+/// Forwards the call to the window, its `filePath`, `files[].path`, `notes[].filePath`, `done[]`
+/// and the `filePath` of `risks[]` resolved.
 async fn forward(call: Call) -> IdeResult<Output> {
     call.needs_window()?;
     let mut args = match call.args.clone() {
@@ -70,6 +70,14 @@ async fn forward(call: Call) -> IdeResult<Output> {
             let label = format!("notes[{i}]: File {raw} doesn't exist");
             note["filePath"] = ui_path(&call, &raw, Some((&mut must_exist, label)))
                 .map_err(|e| IdeError::invalid(format!("notes[{i}]: {e}")))?;
+        }
+    }
+    if let Some(Value::Array(done)) = args.get_mut("done") {
+        for (i, entry) in done.iter_mut().enumerate() {
+            let Some(raw) = entry.as_str().map(str::to_owned) else {
+                return Err(IdeError::invalid(format!("done[{i}] must be a file path")));
+            };
+            *entry = ui_path(&call, &raw, None).map_err(|e| IdeError::invalid(format!("done[{i}]: {e}")))?;
         }
     }
     if let Some(Value::Array(items)) = args.get_mut("risks") {
@@ -190,15 +198,16 @@ fn annotate_code_batch() -> Tool {
         "annotate_code for many blocks at once: the notes of a whole file, or of several small
 files, in one call. Prefer it to annotate_code as soon as there is more than one block to
 explain; send each file's notes as soon as you have read it, before moving on to the next file.
-Returns how many notes were added and the blocks still unexplained.",
+Note only the blocks worth explaining; a file you finish without any note goes in `done`.
+Returns how many notes were added and the next file to review.",
         forward,
     )
     .schema_param(
         "notes",
-        true,
+        false,
         json!({
             "type": "array",
-            "description": "The notes, each explaining one block of changes",
+            "description": "The notes, each explaining one block of changes; their files are done",
             "items": {
                 "type": "object",
                 "properties": {
@@ -210,6 +219,15 @@ Returns how many notes were added and the blocks still unexplained.",
                 },
                 "required": ["filePath", "line", "text"]
             }
+        }),
+    )
+    .schema_param(
+        "done",
+        false,
+        json!({
+            "type": "array",
+            "description": "Files you have finished that need no note (or no more notes), relative to the project root",
+            "items": { "type": "string" }
         }),
     )
 }

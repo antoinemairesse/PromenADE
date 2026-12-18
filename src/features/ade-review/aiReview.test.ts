@@ -39,6 +39,7 @@ import {
   setReviewLanguage,
   useNoteStyle,
   useReviewLanguage,
+  updatePrompt,
 } from "./aiReview";
 import type { ReviewFile } from "./model";
 import { resetReview, useReview } from "./store";
@@ -105,7 +106,12 @@ describe("reviewPrompt", () => {
     expect(at("`show_review_plan` right away")).toBeLessThan(at("Then go file by file"));
     expect(at("before moving on to the next file")).toBeLessThan(at("`update: true`"));
     expect(prompt).toContain("`score`, an integer from 1 to 10");
-    expect(prompt).toContain("with its `level`");
+    expect(prompt).toContain("Give each note its `level`");
+    // Trivial changes get no note, large blocks several, and only real risks are reported.
+    expect(prompt).toContain("Leave out imports, docstrings and comments");
+    expect(prompt).toContain("gets several notes");
+    expect(prompt).toContain("no far-fetched scenarios");
+    expect(prompt).toContain("`done`");
     expect(prompt).not.toMatch(/question/i);
   });
 
@@ -228,5 +234,19 @@ describe("reviewWithAi", () => {
     useReview.setState({ files: [] });
     expect(await reviewWithAi()).toBe(false);
     expect(mocks.agentPrompt).not.toHaveBeenCalled();
+  });
+});
+
+describe("updatePrompt", () => {
+  it("asks to review again only the files changed, with the same rules for the notes", () => {
+    const prompt = updatePrompt("origin/main", [file("a.ts"), file("b.ts")], { style: "headline", language: "French" });
+    expect(prompt).toContain("- a.ts\n- b.ts");
+    expect(prompt).toContain("call `clear_annotations` with its `filePath`");
+    expect(prompt).toContain("`git diff $(git merge-base HEAD origin/main) -- <file>`");
+    expect(prompt).toContain(NOTE_STYLE_INFO.headline.prompt);
+    expect(prompt).toContain("Leave out imports, docstrings and comments");
+    expect(prompt).toContain("`update: true`");
+    expect(prompt).toContain("in French");
+    expect(prompt).not.toMatch(/question/i);
   });
 });

@@ -4,17 +4,21 @@ import react from "@vitejs/plugin-react";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import process from "node:process";
+import { readFileSync } from "node:fs";
+import { promenadeIndexHtml } from "./src/features/ade-splash/indexHtml.js";
 
 const host = process.env.TAURI_DEV_HOST;
 const webServer = process.env.OPENIDEA_WEB_SERVER;
 // PromenADE: a vanilla build behaves like upstream OpenIDEA, for upstream's e2e suite.
 const promenadeVanilla = process.env.VITE_PROMENADE_VANILLA === "1";
 const VANILLA_SHELL = "\0promenade-vanilla-shell";
+const SPLASH_HTML = fileURLToPath(new URL("./src/features/ade-splash/splash.html", import.meta.url));
 
 /**
  * In a vanilla build, PromenADE's shell (`@/features/ade-shell`) is replaced by one that keeps
  * every upstream feature and activates none of PromenADE's, so none of its modules or styles
- * load. Registered in both builds, and without an alias, so they share the optimized deps cache.
+ * load, and index.html keeps upstream's start-up splash. Registered in both builds, and without an
+ * alias, so they share the optimized deps cache.
  */
 function promenadeVanillaPlugin(): Plugin {
   const shell = /[\\/]src[\\/]features[\\/]ade-shell$/;
@@ -24,6 +28,11 @@ function promenadeVanillaPlugin(): Plugin {
     resolveId: (id) => (id === VANILLA_SHELL || (promenadeVanilla && shell.test(id)) ? VANILLA_SHELL : null),
     load: (id) =>
       id === VANILLA_SHELL ? "export const activate = () => {};\nexport const keepFeature = () => true;\n" : null,
+    // PromenADE's start-up splash in place of upstream's (a vanilla build keeps upstream's).
+    transformIndexHtml: {
+      order: "pre",
+      handler: (html) => promenadeIndexHtml(html, readFileSync(SPLASH_HTML, "utf8"), promenadeVanilla),
+    },
   };
 }
 

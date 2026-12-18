@@ -1,8 +1,9 @@
 /**
  * Notes an agent leaves on the code with its `annotate_code` MCP tool, as a reviewer's
  * explanations in Markdown. Folded by default: an icon in the gutter at the note's first line
- * (the block's risk when the reviewer rated it); the icon, or a click on the lines the note is
- * about, opens it above those lines (the code clicked stays where it is) and closes it again.
+ * (the block's risk when the reviewer rated it); the icon opens it above those lines (the code
+ * stays where it is) and closes it again. A click in the code itself leaves notes alone: it is
+ * for reading and editing.
  * "Expand All Notes" keeps every note open, those added later included. Notes follow their code
  * as the file is edited, until the agent clears them or the user dismisses one.
  */
@@ -316,22 +317,6 @@ const annotationIcons = iconAreaSource.of({
   },
 });
 
-/** A plain click on the lines of notes (not a selection, a double click or a modified click) opens or closes them. */
-function clickToToggle(path: string): Extension {
-  return EditorView.domEventHandlers({
-    click(event, view) {
-      if (event.button !== 0 || event.detail > 1 || event.shiftKey || event.altKey || event.ctrlKey || event.metaKey)
-        return false;
-      if (!view.state.selection.main.empty) return false;
-      if (!(event.target instanceof Element) || !event.target.closest(".cm-line")) return false;
-      const pos = view.posAtCoords({ x: event.clientX, y: event.clientY });
-      if (pos === null) return false;
-      toggleAnnotationsAt(path, view.state.doc.lineAt(pos).number);
-      return false;
-    },
-  });
-}
-
 interface Place {
   id: string;
   pos: number;
@@ -429,5 +414,5 @@ function sync(path: string) {
 
 export function annotationEditorExtension(ctx: EditorDocContext): Extension {
   if (ctx.virtual) return [];
-  return [annotationsField, annotationIcons, clickToToggle(ctx.path), sync(ctx.path)];
+  return [annotationsField, annotationIcons, sync(ctx.path)];
 }

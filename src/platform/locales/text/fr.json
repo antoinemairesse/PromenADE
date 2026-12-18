@@ -6258,5 +6258,15 @@
   "The AI review as a whole: what the changes do, the risks and the review order.": "La revue IA dans son ensemble : ce que font les modifications, les risques et l'ordre de revue.",
   "Estimated at the model's API prices": "Estimé aux tarifs API du modèle",
   "Cost reported by the agent": "Coût indiqué par l'agent",
-  "Context window: {percent}% used": "Fenêtre de contexte : {percent} % utilisée"
+  "Context window: {percent}% used": "Fenêtre de contexte : {percent} % utilisée",
+  "1 file changed since the AI review: its notes may be out of date.": "1 fichier modifié depuis la revue IA : ses notes ne sont peut-être plus à jour.",
+  "{length} files changed since the AI review: their notes may be out of date.": "{length} fichiers modifiés depuis la revue IA : leurs notes ne sont peut-être plus à jour.",
+  "Update Notes": "Mettre à jour les notes",
+  "Update Notes with Which Session?": "Mettre à jour les notes avec quelle session ?",
+  "Update Review Notes": "Mettre à jour les notes de revue",
+  "Asks the reviewer to review again the files changed since the AI review explained them, so their notes are up to date.": "Demande au relecteur de revoir les fichiers modifiés depuis que la revue IA les a expliqués, pour que leurs notes soient à jour.",
+  "Cost reported by the agent, with its earlier runs": "Coût indiqué par l'agent, avec ses exécutions précédentes",
+  "Import Sessions…": "Importer des sessions…",
+  "Open a past Claude Code conversation of this project (terminal or the Claude app's Code tab), or a Codex or Copilot one. Chats of the Claude app stay on Anthropic's servers and can't be imported.": "Ouvrir une ancienne conversation Claude Code de ce projet (terminal ou onglet Code de l'app Claude), ou une conversation Codex ou Copilot. Les discussions de l'app Claude restent sur les serveurs d'Anthropic et ne peuvent pas être importées.",
+  "Conversations you had with Claude Code in this project can be opened here with Import Sessions…": "Les conversations eues avec Claude Code dans ce projet peuvent être ouvertes ici avec Importer des sessions…"
 }

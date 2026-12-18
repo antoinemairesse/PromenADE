@@ -42,9 +42,10 @@ describe("countLines", () => {
           { start: 2, end: 2 },
           { start: 3, end: 3 },
         ],
+        hash: expect.any(String),
       },
-      "/repo/new.py": { added: 2, removed: 0, blocks: [{ start: 1, end: 2 }] },
-      "/repo/old.py": { added: 0, removed: 3, blocks: [] },
+      "/repo/new.py": { added: 2, removed: 0, blocks: [{ start: 1, end: 2 }], hash: expect.any(String) },
+      "/repo/old.py": { added: 0, removed: 3, blocks: [], hash: "deleted" },
     });
     expect(mocks.fsReadTexts).toHaveBeenCalledWith(["/repo/a.py", "/repo/new.py", "/repo/gone.py"]);
   });

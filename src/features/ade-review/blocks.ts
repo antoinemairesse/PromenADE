@@ -1,7 +1,7 @@
 /**
  * The blocks of changes of a reviewed file (its diff hunks against the review base), and which
- * of them the agent explained: every block gets an explanation, without exception, so the
- * reviewer never reads a change alone. A note explains the blocks its lines touch.
+ * of them the agent explained. The agent notes the blocks worth explaining and leaves out the
+ * trivial ones (imports, docstrings, formatting). A note explains the blocks its lines touch.
  */
 import type { LineHunk } from "@/bindings";
 

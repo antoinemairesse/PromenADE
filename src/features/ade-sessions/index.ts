@@ -4,6 +4,7 @@
  */
 import { lazyComponent } from "@/ui";
 import { registerToolWindow } from "@/workbench/contributions";
+import { trackCosts } from "./costLedger";
 
 export const SESSIONS_TOOL_WINDOW = "promenade.sessions";
 
@@ -21,8 +22,10 @@ export function activate(): () => void {
     order: 4,
     component: lazyComponent(() => import("./SessionsView").then((m) => m.SessionsView)),
   });
+  const untrack = trackCosts();
   return () => {
     off();
+    untrack();
     style.remove();
   };
 }

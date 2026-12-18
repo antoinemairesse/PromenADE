@@ -11,6 +11,7 @@ import {
   RISKS,
   addPlanRisk,
   groupFiles,
+  markReviewed,
   mergePlan,
   setPlan,
   usePlan,
@@ -56,16 +57,35 @@ function reviewOrder(): Map<string, number> {
   return order;
 }
 
-/** The blocks of changes still unexplained, by file (absolute path), in the review's order. */
-async function blocksLeft(): Promise<Array<[string, string]>> {
+/**
+ * The files the reviewer has still to go through, by absolute path, in the review's order, each
+ * with its blocks of changes that have no note yet. A file is done once the reviewer sent its
+ * notes or listed it in `done` (it needs no note), or when every block of it has a note.
+ */
+async function filesLeft(): Promise<Array<[string, string]>> {
   const stats = await currentLineStats();
   const order = reviewOrder();
+  const done = new Set(
+    (usePlan.getState().plan?.files ?? []).filter((f) => f.reviewed !== undefined).map((f) => pathKey(f.path)),
+  );
   const at = (path: string) => order.get(pathKey(path)) ?? Number.MAX_SAFE_INTEGER;
   return Object.entries(stats)
+    .filter(([path]) => !done.has(pathKey(path)))
     .map(([path, s]) => [path, describeBlocks(unexplained(s.blocks, annotationsOf(path)))] as [string, string])
     .filter(([, left]) => left !== "")
     .sort((a, b) => at(a[0]) - at(b[0]));
 }
+
+/** Marks `paths` as done by the reviewer, with their text now, to tell later when they change. */
+async function finish(paths: readonly string[]): Promise<void> {
+  const stats = await currentLineStats();
+  const hashes = new Map(Object.entries(stats).map(([path, s]) => [pathKey(path), s.hash ?? ""]));
+  markReviewed(new Map(paths.map((p) => [p, hashes.get(pathKey(p)) ?? ""])));
+}
+
+/** What a reviewer is told about which blocks deserve a note, in the answers of the tools. */
+const WHAT_TO_NOTE =
+  "Explain only the blocks worth explaining: skip imports, docstrings and comments, formatting, renames and other changes with nothing to say; split a large new block (a new function, class or file) into several notes, one per part that does one thing.";
 
 /** A mark out of 10, when given. */
 function optScore(entry: Args): number | undefined {
@@ -114,14 +134,14 @@ async function showReviewPlan(args: Args): Promise<string> {
   if (!useReview.getState().active) await startReview();
   void openMergeRequestPage(false);
   const counts = RISKS.map((r) => [r, plan.files.filter((f) => f.risk === r).length] as const).filter(([, n]) => n);
-  const left = await blocksLeft();
+  const left = await filesLeft();
   return [
     `Review plan ${update ? "updated" : "shown"} on the merge request page and in the Review window: ${counts.map(([r, n]) => `${n} ${r}`).join(", ")}.`,
     left.length
-      ? `Now explain every block of changes, without exception, file by file in this order: read the file's changes, then send its notes with annotate_code_batch before moving on to the next file (small files may share a call, up to ${MAX_BATCH_NOTES} notes):\n${left
+      ? `Now go file by file in this order: read the file's changes, then send its notes with annotate_code_batch before moving on to the next file (small files may share a call, up to ${MAX_BATCH_NOTES} notes). ${WHAT_TO_NOTE} List the files you finish without any note in \`done\`. Changed lines of each file:\n${left
           .map(([path, blocks]) => `- ${relOf(path)}: lines ${blocks}`)
           .join("\n")}`
-      : "Every block of changes is already explained.",
+      : "Every file is already reviewed.",
   ].join("\n");
 }
 
@@ -154,15 +174,10 @@ async function annotateCode(args: Args): Promise<string> {
   }
   const note = addAnnotation({ path, line, endLine, text, kind: "note", ...(level ? { level } : {}) });
   // Once over every file: an agent annotates block by block, in reviews of hundreds of files.
-  const all = await blocksLeft();
-  const left = all.filter(([p]) => samePath(p, path));
-  const here = left.length
-    ? `Still unexplained in this file: lines ${left[0]![1]}.`
-    : "Every block of this file is explained.";
-  const elsewhere = all.filter(([p]) => !samePath(p, path));
+  const elsewhere = (await filesLeft()).filter(([p]) => !samePath(p, path));
   return [
     `Note ${note.id} added on line ${line}, folded in the gutter until the reviewer opens it.`,
-    here,
+    "Prefer annotate_code_batch with the file's other notes; list a file you finish in its `done`.",
     elsewhere.length ? `Other files left: ${othersLeft(elsewhere)}.` : "",
   ]
     .filter(Boolean)
@@ -175,10 +190,17 @@ const optLevel = (args: Args) => (args.level == null ? null : oneOf(args, "level
 /** Notes past this in one call are refused: the agent sends the rest in another call. */
 export const MAX_BATCH_NOTES = 200;
 
-/** `annotate_code` for many blocks: every note checked first, so a bad one adds none. */
+/**
+ * `annotate_code` for many blocks: every note checked first, so a bad one adds none. The files of
+ * its notes, and those of `done` (nothing in them is worth a note), are done.
+ */
 async function annotateCodeBatch(args: Args): Promise<string> {
-  const raw = list(args, "notes");
-  if (!raw.length) throw new Error("`notes` is empty");
+  const raw = optList(args, "notes");
+  const done = optList(args, "done").map((p, i) => {
+    if (typeof p !== "string" || !p) throw new Error(`done[${i}] must be a file path`);
+    return p;
+  });
+  if (!raw.length && !done.length) throw new Error("Give `notes`, or the files `done` without notes");
   if (raw.length > MAX_BATCH_NOTES)
     throw new Error(`At most ${MAX_BATCH_NOTES} notes per call: send the others in another call`);
   const notes = raw.map((entry, i) => {
@@ -194,17 +216,18 @@ async function annotateCodeBatch(args: Args): Promise<string> {
     }
   });
   for (const note of notes) addAnnotation({ ...note, kind: "note" });
+  await finish([...notes.map((n) => n.path), ...done]);
   const files = new Set(notes.map((n) => relOf(n.path)));
-  const left = await blocksLeft();
-  const here = left.filter(([p]) => notes.some((n) => samePath(n.path, p)));
-  const elsewhere = left.filter(([p]) => !notes.some((n) => samePath(n.path, p)));
+  const left = await filesLeft();
+  const [next, ...others] = left;
   return [
-    `${notes.length} note${notes.length === 1 ? "" : "s"} added in ${files.size} file${files.size === 1 ? "" : "s"}, folded in the gutter until the reviewer opens them.`,
-    here.length
-      ? `Still unexplained in these files: ${here.map(([p, b]) => `${relOf(p)} (lines ${b})`).join("; ")}.`
-      : "Every block of these files is explained.",
-    elsewhere.length ? `Next file: ${relOf(elsewhere[0]![0])}. Other files left: ${othersLeft(elsewhere)}.` : "",
-    !left.length ? "Every block of the review is explained: call show_review_plan with `update: true` to finish." : "",
+    notes.length
+      ? `${notes.length} note${notes.length === 1 ? "" : "s"} added in ${files.size} file${files.size === 1 ? "" : "s"}, folded in the gutter until the reviewer opens them.`
+      : "",
+    done.length ? `Done without notes: ${done.map(relOf).join(", ")}.` : "",
+    next
+      ? `Next file: ${relOf(next[0])} (changed lines ${next[1]}).${others.length ? ` Then: ${othersLeft(others)}.` : ""}`
+      : "Every file of the review is reviewed: call show_review_plan with `update: true` to finish.",
   ]
     .filter(Boolean)
     .join(" ");

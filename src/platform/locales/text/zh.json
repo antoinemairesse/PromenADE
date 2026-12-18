@@ -14678,5 +14678,14 @@
   "The AI review as a whole: what the changes do, the risks and the review order.": "AI 审阅全貌：更改做了什么、风险以及审阅顺序。",
   "Estimated at the model's API prices": "按模型的 API 价格估算",
   "Cost reported by the agent": "智能体报告的费用",
-  "Context window: {percent}% used": "上下文窗口：已使用 {percent}%"
+  "Context window: {percent}% used": "上下文窗口：已使用 {percent}%",
+  "1 file changed since the AI review: its notes may be out of date.": "AI 审查后有 1 个文件已更改：其说明可能已过时。",
+  "{length} files changed since the AI review: their notes may be out of date.": "AI 审查后有 {length} 个文件已更改：其说明可能已过时。",
+  "Update Notes": "更新说明",
+  "Update Notes with Which Session?": "用哪个会话更新说明？",
+  "Update Review Notes": "更新审查说明",
+  "Asks the reviewer to review again the files changed since the AI review explained them, so their notes are up to date.": "请审查者重新审查 AI 审查说明后又更改过的文件，使其说明保持最新。",
+  "Cost reported by the agent, with its earlier runs": "智能体报告的费用，含其之前的运行",
+  "Open a past Claude Code conversation of this project (terminal or the Claude app's Code tab), or a Codex or Copilot one. Chats of the Claude app stay on Anthropic's servers and can't be imported.": "打开此项目过去的 Claude Code 对话（终端或 Claude 应用的 Code 标签页），或 Codex、Copilot 对话。Claude 应用的聊天保存在 Anthropic 的服务器上，无法导入。",
+  "Conversations you had with Claude Code in this project can be opened here with Import Sessions…": "可通过“导入会话…”在此打开你在此项目中与 Claude Code 的对话"
 }

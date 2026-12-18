@@ -65,7 +65,7 @@ describe("annotations in the editor", () => {
     expect(blocks()).toEqual([]);
   });
 
-  it("opens and closes the notes of a line clicked, not on a selection", async () => {
+  it("opens and closes the notes of a line from the caret, not on a click in the code", async () => {
     addAnnotation({ path: PATH, line: 2, endLine: 3, text: "a", kind: "note" });
     addAnnotation({ path: PATH, line: 1, endLine: 1, text: "b", kind: "note" });
     await flush();
@@ -77,15 +77,11 @@ describe("annotations in the editor", () => {
     expect(blocks()).toEqual([]);
     expect(toggleAnnotationsAt("/repo/other.ts", 2)).toBe(false);
 
+    // Clicking in the code is for reading and editing: the notes stay as they are.
     view.posAtCoords = () => view.state.doc.line(1).from;
-    view.dispatch({ selection: { anchor: 0, head: 2 } });
     lineEl(1).dispatchEvent(new MouseEvent("click", { bubbles: true, button: 0, detail: 1 }));
     await flush();
     expect(blocks()).toEqual([]);
-    view.dispatch({ selection: { anchor: 0 } });
-    lineEl(1).dispatchEvent(new MouseEvent("click", { bubbles: true, button: 0, detail: 1 }));
-    await flush();
-    expect(blocks().map((b) => b.querySelector(".ade-annotation-text")?.textContent?.trim())).toEqual(["b"]);
   });
 
   it("renders its text as Markdown, sanitized", async () => {

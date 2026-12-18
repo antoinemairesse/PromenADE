@@ -1,0 +1,337 @@
+/* PromenADE's start-up splash (splash.html, swapped into index.html's #splash by vite.config.ts).
+   It paints before the app's stylesheets and scripts load, so no tokens: its own colours, the
+   logo's. Only transform and opacity animate: the compositor runs them while the main thread
+   parses and starts the bundle, which is when the splash shows. platform/splash.ts fades it out
+   as soon as the workbench is ready, whatever the animation has reached. */
+
+:root {
+  --ade-splash-ink: #1d2838;
+  --ade-splash-mint: #3f9b7c;
+  --ade-splash-blue: #3a86a7;
+  --ade-splash-pink: #d6687c;
+  --ade-splash-glow: rgb(104 178 160 / 0.32);
+  --ade-splash-glow-2: rgb(110 160 196 / 0.18);
+  --ade-splash-shadow: 0 1px 2px rgb(16 24 40 / 0.16), 0 14px 32px -10px rgb(16 28 48 / 0.42);
+}
+:root[data-theme^="dark"] {
+  --ade-splash-ink: #e4e8ee;
+  --ade-splash-mint: #a3d6bb;
+  --ade-splash-blue: #84b6c9;
+  --ade-splash-pink: #ee9eaa;
+  --ade-splash-glow: rgb(120 196 172 / 0.2);
+  --ade-splash-glow-2: rgb(110 160 210 / 0.12);
+  --ade-splash-shadow: 0 1px 2px rgb(0 0 0 / 0.3), 0 16px 36px -12px rgb(0 0 0 / 0.7);
+}
+
+/* Logo: the app icon's tile and its 16 lines, 811 units square in the source artwork. */
+.ade-splash-logo {
+  --t: 104px;
+  position: relative;
+  width: var(--t);
+  height: var(--t);
+  margin-bottom: 6px;
+  transition: transform 200ms cubic-bezier(0.4, 0, 1, 1);
+}
+.splash-out .ade-splash-logo {
+  transform: scale(1.06);
+}
+/* A soft halo behind the tile: blooms as the wave forms, then breathes. */
+.ade-splash-logo::before {
+  content: "";
+  position: absolute;
+  inset: -70%;
+  border-radius: 50%;
+  background: radial-gradient(closest-side, var(--ade-splash-glow), var(--ade-splash-glow-2) 55%, transparent 100%);
+  animation:
+    ade-splash-bloom 900ms cubic-bezier(0.2, 0.7, 0.2, 1) 300ms both,
+    ade-splash-breathe 2.8s ease-in-out 1200ms infinite alternate;
+}
+.ade-splash-tile {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  border-radius: 22.5%;
+  background:
+    radial-gradient(120% 70% at 50% 0%, rgb(255 255 255 / 0.07), transparent 70%),
+    linear-gradient(180deg, #31425a 0%, #1e2d43 55%, #121d30 100%);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.08),
+    inset 0 0 0 1px rgb(255 255 255 / 0.03),
+    var(--ade-splash-shadow);
+  animation: ade-splash-pop 600ms cubic-bezier(0.2, 0.9, 0.3, 1.16) 80ms both;
+}
+/* A light sweep across the tile once the lines are in, every few seconds. */
+.ade-splash-tile::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    105deg,
+    transparent 28%,
+    rgb(255 255 255 / 0.05) 40%,
+    rgb(255 255 255 / 0.17) 48%,
+    rgb(255 255 255 / 0.05) 56%,
+    transparent 68%
+  );
+  transform: translateX(-130%);
+  animation: ade-splash-sheen 3.6s cubic-bezier(0.45, 0, 0.2, 1) 1000ms infinite;
+}
+
+/* Each line wipes in from its left end with a feathered edge: the outer box (its mask) slides
+   right while its content slides back by as much, so the line itself stays still. --x0 is
+   where the line starts, as a fraction of the tile. */
+.ade-splash-line {
+  --feather: 0.14;
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: calc(var(--t) * (1 + var(--feather)));
+  height: var(--t);
+  -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - var(--t) * var(--feather)), transparent);
+  mask-image: linear-gradient(90deg, #000 calc(100% - var(--t) * var(--feather)), transparent);
+  animation: ade-splash-wipe var(--dur, 520ms) cubic-bezier(0.3, 0.7, 0.15, 1) var(--delay) both;
+}
+.ade-splash-line > div {
+  display: block;
+  width: var(--t);
+  height: var(--t);
+  filter: drop-shadow(0 0.7px 0.8px rgb(4 10 22 / 0.5));
+  animation: ade-splash-unwipe var(--dur, 520ms) cubic-bezier(0.3, 0.7, 0.15, 1) var(--delay) both;
+}
+.ade-splash-line svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.ade-splash-line path {
+  fill: none;
+  stroke-width: 30;
+  stroke-linecap: round;
+}
+.ade-splash-thin path {
+  stroke-width: 26;
+}
+/* Left to right like a wave rolling in, the crest last. */
+.ade-splash-l1 {
+  --x0: 0.09;
+  --delay: 120ms;
+}
+.ade-splash-l2 {
+  --x0: 0.09;
+  --delay: 150ms;
+  --dur: 580ms;
+}
+.ade-splash-l3 {
+  --x0: 0.13;
+  --delay: 175ms;
+}
+.ade-splash-l4 {
+  --x0: 0.17;
+  --delay: 200ms;
+  --dur: 580ms;
+}
+.ade-splash-l5 {
+  --x0: 0.21;
+  --delay: 210ms;
+}
+.ade-splash-l6 {
+  --x0: 0.25;
+  --delay: 240ms;
+}
+.ade-splash-l7 {
+  --x0: 0.25;
+  --delay: 225ms;
+}
+.ade-splash-l8 {
+  --x0: 0.29;
+  --delay: 250ms;
+}
+.ade-splash-l9 {
+  --x0: 0.29;
+  --delay: 265ms;
+}
+.ade-splash-l10 {
+  --x0: 0.37;
+  --delay: 290ms;
+}
+.ade-splash-l11 {
+  --x0: 0.38;
+  --delay: 305ms;
+}
+.ade-splash-l12 {
+  --x0: 0.43;
+  --delay: 315ms;
+  --dur: 600ms;
+}
+.ade-splash-l13 {
+  --x0: 0.47;
+  --delay: 345ms;
+  --dur: 600ms;
+}
+.ade-splash-l14 {
+  --x0: 0.53;
+  --delay: 380ms;
+  --dur: 600ms;
+}
+.ade-splash-l15 {
+  --x0: 0.44;
+  --delay: 425ms;
+}
+.ade-splash-l16 {
+  --x0: 0.33;
+  --delay: 455ms;
+  --dur: 620ms;
+}
+
+/* Wordmark: the name in the system UI font (no web font to wait for), "ADE" in the logo's colours. */
+.ade-splash-word {
+  color: var(--ade-splash-ink);
+  font:
+    600 22px/1.2 system-ui,
+    -apple-system,
+    "Segoe UI",
+    sans-serif;
+  letter-spacing: -0.012em;
+  white-space: nowrap;
+  animation: ade-splash-rise 560ms cubic-bezier(0.2, 0.8, 0.2, 1) 330ms both;
+}
+.ade-splash-word > span {
+  display: inline-block;
+  font-weight: 700;
+  color: var(--ade-splash-mint);
+  animation: ade-splash-rise 520ms cubic-bezier(0.2, 0.8, 0.2, 1) 440ms both;
+}
+/* One colour per letter, like the logo's lines (no gradient text: it needs background-clip: text). */
+.ade-splash-word > span + span {
+  color: var(--ade-splash-blue);
+  animation-delay: 490ms;
+}
+.ade-splash-word > span + span + span {
+  color: var(--ade-splash-pink);
+  animation-delay: 540ms;
+}
+
+/* The loading bar platform/splash.ts fills: thicker, in the logo's colours, with a glint. */
+.ade-splash-word ~ .splash-bar {
+  width: 144px;
+  height: 3px;
+  margin-top: 10px;
+  border-radius: 2px;
+  background: rgb(127 127 127 / 0.16);
+}
+.ade-splash-word ~ .splash-bar > i {
+  position: relative;
+  overflow: hidden;
+  background: linear-gradient(90deg, var(--ade-splash-mint), var(--ade-splash-blue) 55%, var(--ade-splash-pink));
+}
+.ade-splash-word ~ .splash-bar > i::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 40%;
+  background: linear-gradient(90deg, transparent, rgb(255 255 255 / 0.6), transparent);
+  transform: translateX(-100%);
+  animation: ade-splash-glint 1.6s cubic-bezier(0.5, 0, 0.3, 1) 700ms infinite;
+}
+
+@keyframes ade-splash-pop {
+  0% {
+    opacity: 0;
+    transform: translateY(6px) scale(0.84);
+  }
+  40% {
+    opacity: 1;
+  }
+}
+@keyframes ade-splash-wipe {
+  from {
+    transform: translateX(calc(var(--t) * (var(--x0) - 1 - var(--feather))));
+  }
+}
+@keyframes ade-splash-unwipe {
+  from {
+    transform: translateX(calc(var(--t) * (1 + var(--feather) - var(--x0))));
+  }
+}
+@keyframes ade-splash-bloom {
+  0% {
+    opacity: 0;
+    transform: scale(0.6);
+  }
+  70% {
+    opacity: 1;
+    transform: scale(1.04);
+  }
+  100% {
+    opacity: 0.8;
+    transform: scale(1);
+  }
+}
+@keyframes ade-splash-breathe {
+  from {
+    opacity: 0.8;
+    transform: scale(1);
+  }
+  to {
+    opacity: 0.5;
+    transform: scale(0.9);
+  }
+}
+@keyframes ade-splash-sheen {
+  0% {
+    transform: translateX(-130%);
+  }
+  38%,
+  100% {
+    transform: translateX(130%);
+  }
+}
+@keyframes ade-splash-rise {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+@keyframes ade-splash-glint {
+  0% {
+    transform: translateX(-100%);
+  }
+  70%,
+  100% {
+    transform: translateX(260%);
+  }
+}
+@keyframes ade-splash-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+/* Reduced motion: the finished logo and name fade in; nothing moves. The bar still fills. */
+@media (prefers-reduced-motion: reduce) {
+  .ade-splash-line,
+  .ade-splash-line > div,
+  .ade-splash-word > span,
+  .ade-splash-word ~ .splash-bar > i::after {
+    animation: none;
+  }
+  .ade-splash-tile::after {
+    display: none;
+  }
+  .ade-splash-logo::before {
+    opacity: 0.7;
+    animation: ade-splash-fade 240ms ease-out both;
+  }
+  .ade-splash-tile,
+  .ade-splash-word {
+    animation: ade-splash-fade 240ms ease-out both;
+  }
+  .ade-splash-logo {
+    transition: none;
+  }
+  .splash-out .ade-splash-logo {
+    transform: none;
+  }
+}

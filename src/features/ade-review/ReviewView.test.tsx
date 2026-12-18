@@ -1,7 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 
-const mocks = vi.hoisted(() => ({ openFile: vi.fn(), settingsSet: vi.fn(), openPage: vi.fn() }));
+const mocks = vi.hoisted(() => ({ openFile: vi.fn(), settingsSet: vi.fn(), openPage: vi.fn(), updateNotes: vi.fn() }));
+vi.mock("./aiReview", async (original) => ({
+  ...(await original<typeof import("./aiReview")>()),
+  updateNotes: mocks.updateNotes,
+}));
 vi.mock("./mergeRequest", async (original) => ({
   ...(await original<typeof import("./mergeRequest")>()),
   openMergeRequestPage: mocks.openPage,
@@ -190,6 +194,45 @@ describe("ReviewView", () => {
     render(<ReviewView />);
     expect(screen.getByLabelText("Quality 4/10")).toHaveAttribute("data-level", "low");
     expect(screen.queryByText("the retry loop")).toBeNull();
+  });
+
+  it("says which files changed since the AI review, and asks to update their notes", () => {
+    useReview.setState({
+      active: true,
+      status: "ready",
+      root: "/repo",
+      target: "origin/main",
+      base: "b",
+      files: [
+        { path: "/repo/a.ts", rel: "a.ts", kind: "modified", oldRel: null },
+        { path: "/repo/b.ts", rel: "b.ts", kind: "modified", oldRel: null },
+      ],
+    });
+    const entry = (path: string, reviewed: string) => ({
+      path,
+      risk: "low" as const,
+      summary: "x",
+      focus: null,
+      test: false,
+      reviewed,
+    });
+    setPlan({
+      summary: null,
+      overview: null,
+      risks: [],
+      files: [entry("/repo/a.ts", "a1"), entry("/repo/b.ts", "b1")],
+    });
+    useLineStats.setState({
+      base: "b",
+      stats: {
+        "/repo/a.ts": { added: 1, removed: 0, blocks: [{ start: 1, end: 1 }], hash: "a2" },
+        "/repo/b.ts": { added: 1, removed: 0, blocks: [{ start: 1, end: 1 }], hash: "b1" },
+      },
+    });
+    render(<ReviewView />);
+    expect(screen.getByText("1 file changed since the AI review: its notes may be out of date.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Update Notes" }));
+    expect(mocks.updateNotes).toHaveBeenCalledWith(["/repo/a.ts"]);
   });
 
   it("shows rows standing in for the files while the review loads", () => {

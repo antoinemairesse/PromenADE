@@ -11,7 +11,7 @@ vi.mock("@/features/ade-review/store", async (original) => ({
 }));
 
 import { resetAnnotations, useAnnotations } from "@/features/ade-review/annotations";
-import { clearPlan, usePlan } from "@/features/ade-review/plan";
+import { changedSinceReview, clearPlan, usePlan } from "@/features/ade-review/plan";
 import { useLineStats } from "@/features/ade-review/stats";
 import { useReview } from "@/features/ade-review/store";
 import { handleMcpRequest } from "@/features/mcp/requests";
@@ -160,7 +160,7 @@ describe("annotations", () => {
     ).rejects.toThrow("notes[0]: `level` must be one of low, medium, high");
   });
 
-  it("answers with the blocks of changes still unexplained", async () => {
+  it("goes file by file: notes or `done` finish a file, and a file changed since shows", async () => {
     useReview.setState({
       status: "ready",
       base: "b1",
@@ -180,21 +180,34 @@ describe("annotations", () => {
             { start: 3, end: 4 },
             { start: 10, end: 12 },
           ],
+          hash: "a1",
         },
-        "/r/b.ts": { added: 1, removed: 0, blocks: [{ start: 1, end: 1 }] },
+        "/r/b.ts": { added: 1, removed: 0, blocks: [{ start: 1, end: 1 }], hash: "b1" },
       },
     });
-    const plan = await runTool("show_review_plan", { files: [{ path: "/r/a.ts", risk: "high", summary: "x" }] });
+    const plan = await runTool("show_review_plan", {
+      files: [
+        { path: "/r/a.ts", risk: "high", summary: "x" },
+        { path: "/r/b.ts", risk: "low", summary: "y" },
+      ],
+    });
     expect(plan).toContain("file by file in this order");
-    // The plan's file first, then the others.
+    expect(plan).toContain("skip imports, docstrings and comments");
     expect(plan).toContain("- a.ts: lines 3-4, 10-12\n- b.ts: lines 1");
     const first = await runTool("annotate_code", { filePath: "/r/a.ts", line: 3, endLine: 4, text: "why" });
-    expect(first).toContain("Still unexplained in this file: lines 10-12.");
     expect(first).toContain("Other files left: b.ts (lines 1).");
+    // A file's notes finish it, even when some of its blocks have none.
     const batch = await runTool("annotate_code_batch", { notes: [{ filePath: "/r/b.ts", line: 1, text: "what" }] });
-    expect(batch).toContain("Next file: a.ts.");
-    const second = await runTool("annotate_code", { filePath: "/r/a.ts", line: 11, text: "how" });
-    expect(second).toContain("Every block of this file is explained.");
+    expect(batch).toContain("Next file: a.ts (changed lines 10-12).");
+    const done = await runTool("annotate_code_batch", { done: ["/r/a.ts"] });
+    expect(done).toContain("Done without notes: a.ts.");
+    expect(done).toContain("Every file of the review is reviewed");
+    expect(usePlan.getState().plan!.files.map((f) => f.reviewed)).toEqual(["a1", "b1"]);
+    await expect(runTool("annotate_code_batch", {})).rejects.toThrow(/`notes`, or the files `done`/);
+
+    // Edited since: its notes may be out of date.
+    const hashes: Record<string, string> = { "/r/a.ts": "a2", "/r/b.ts": "b1" };
+    expect(changedSinceReview(usePlan.getState().plan, (p) => hashes[p]).map((f) => f.path)).toEqual(["/r/a.ts"]);
     useReview.setState({ status: "idle", base: null, root: null, files: [] });
     useLineStats.setState({ base: null, stats: {} });
   });
